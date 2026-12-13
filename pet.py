@@ -238,6 +238,7 @@ DEFAULTS = {
     "hotkey": "ctrl+alt+shift+space", # 질문창을 여는 단축키. 비우면 쓰지 않음
     "disk_warn_gb": 30,               # 드라이브의 남은 공간이 이 값(GB)보다 적으면 알림
     "inline_ime": True,               # 한글 조합 중인 글자를 입력칸 안에 보여 주기(끄면 Windows 기본 조합 창)
+    "walk_area": 0.25,                # 혼자 돌아다니는 범위: 화면 오른쪽 끝에서 화면 너비의 이 비율까지(1이면 화면 전체)
     "ask_idle_seconds": 10,           # 질문창을 연 뒤 이 초 동안 아무것도 누르지 않으면 닫는다(0이면 안 닫음)
     "shortcuts": None,                # 바로가기 [{name, path, keys}]. 처음 켤 때 자동으로 채운다
     "watch_folders": None,            # 크기를 지켜볼 폴더 [{name, path}]. 처음 켤 때 자동으로 채운다
@@ -1035,7 +1036,8 @@ class Pet:
         self.vy = 0.0
 
         if st == "walk":                            # 힘을 받아 서서히 빨라지고, 멈출 곳을 보고 미리 줄인다
-            self.target = min(max(self.target, self.work[0]), self.work[2] - self.w)   # 화면 밖을 향해 끝없이 걷지 않게
+            lo, hi = self.walk_range()
+            self.target = min(max(self.target, lo), hi)   # 정해 둔 범위 밖을 향해 걷지 않게
             d = self.target - self.x
             vmax, acc, dec = 30.0 * self.px, 42.0 * self.px, 34.0 * self.px
             want = math.copysign(min(vmax, math.sqrt(2 * dec * abs(d))), d)
@@ -1086,10 +1088,22 @@ class Pet:
         if hasattr(self.skin, "impact"):
             self.skin.impact(strength, side)
 
+    def walk_range(self):
+        """혼자 걸어 다닐 수 있는 x 범위. 화면 오른쪽 끝에서 너비의 walk_area 비율까지.
+        끌어서 범위 밖에 놓으면 그 자리에 있다가, 다음에 걸을 때 범위 안으로 돌아온다."""
+        wl, _, wr, _ = self.work
+        try:
+            frac = min(max(float(self.cfg.get("walk_area", 0.25)), 0.05), 1.0)
+        except (TypeError, ValueError):
+            frac = 0.25
+        hi = wr - self.w
+        lo = max(wl, wr - (wr - wl) * frac)
+        return min(lo, hi), hi
+
     def choose_next(self):
         roll = random.random()
         if self.cfg["walk"] and roll < 0.6:
-            lo, hi = self.work[0], self.work[2] - self.w
+            lo, hi = self.walk_range()
             self.target = float(min(max(self.x + random.uniform(-1, 1) * 500 * self.ui, lo), hi))
             if getattr(self.skin, "ROLLS", False):   # 도착했을 때 똑바로 서 있도록, 바퀴 수가 딱 떨어지는 곳으로 간다
                 rpx = self.skin.RADIUS * self.w / 256.0

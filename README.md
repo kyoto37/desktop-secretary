@@ -188,6 +188,7 @@
 | `theme` | auto | 말풍선 색. `auto`(Windows 설정), `light`, `dark` |
 | `scale` | 3 | 캐릭터 크기. 2면 작게, 4면 크게 |
 | `walk` | true | 돌아다니기 |
+| `walk_area` | 0.25 | 혼자 돌아다니는 범위. 화면 오른쪽 끝에서 화면 너비의 이 비율까지(0.25면 오른쪽 4분의 1, 1이면 화면 전체). 끌어서 옮기는 것은 제한하지 않음 |
 | `hide_on_fullscreen` | true | 전체화면일 때 숨기 |
 | `daily_briefing` | true | 하루 한 번 브리핑 보여 주기 |
 | `quiet` | false | 방해 금지 |
