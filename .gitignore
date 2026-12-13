@@ -1,0 +1,9 @@
+# 이 PC에서만 쓰는 설정과 개인 데이터 (저장소에 올리지 않음)
+config.json
+상태.json
+알림.json
+메모.txt
+error.log
+__pycache__/
+*.pyc
+안 쓰는 이미지/

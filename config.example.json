@@ -1,0 +1,37 @@
+{
+  "character": "flow",
+  "adaptive_color": true,
+  "maintenance_dir": "",
+  "widget_dir": "C:\\Users\\<사용자>\\사용량보기",
+  "report_dir": "",
+  "scale": 3,
+  "walk": true,
+  "hide_on_fullscreen": true,
+  "usage_check_minutes": 30,
+  "usage_warn_percent": 80,
+  "remind_after_days": 7,
+  "claude_exe": "",
+  "claude_model": "",
+  "font": "Pretendard",
+  "theme": "auto",
+  "daily_briefing": true,
+  "quiet": false,
+  "hotkey": "ctrl+alt+shift+space",
+  "disk_warn_gb": 30,
+  "shortcuts": [
+    {
+      "name": "다운로드",
+      "path": "C:\\Users\\<사용자>\\Downloads",
+      "keys": [
+        "다운로드",
+        "download"
+      ]
+    }
+  ],
+  "watch_folders": [
+    {
+      "name": "다운로드",
+      "path": "C:\\Users\\<사용자>\\Downloads"
+    }
+  ]
+}
