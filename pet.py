@@ -615,6 +615,11 @@ class Bubble:
         u32.ShowWindow(self.back_hwnd, SW_HIDE)
 
     def suspend(self):            # 전체화면이라 잠깐 감춤
+        if self.wanted and self.pet.panel in ("ask", "answer"):
+            fg = u32.GetForegroundWindow()
+            buf = ctypes.create_unicode_buffer(256)
+            u32.GetClassNameW(fg, buf, 256) if fg else None
+            close_log(self.pet.panel, f"[전체화면으로 감춤: 맨 앞 창 '{buf.value}']")
         self._conceal()
 
     def resume(self):
@@ -2366,7 +2371,15 @@ def main():
     k32.CreateMutexW(None, False, "DesktopSecretaryDoto")
     if ctypes.get_last_error() == 183:      # 이미 켜져 있음
         return
+    # 프로그램이 통째로 죽을 때(파이썬 오류가 아니라 Windows 쪽에서 죽을 때)도 어디서 죽었는지 남긴다
+    import faulthandler
+    crash = open(os.path.join(HERE, "충돌기록.txt"), "a", encoding="utf-8")
+    crash.write(f"\n=== {dt.datetime.now():%m-%d %H:%M:%S} 켜짐 ===\n")
+    crash.flush()
+    faulthandler.enable(crash, all_threads=True)
     Pet().root.mainloop()
+    crash.write(f"{dt.datetime.now():%m-%d %H:%M:%S} 정상 종료\n")
+    crash.flush()
 
 
 if __name__ == "__main__":
