@@ -237,6 +237,7 @@ DEFAULTS = {
     "quiet": False,                   # 방해 금지: 알림을 모아 두었다가 누르면 보여 준다
     "hotkey": "ctrl+alt+shift+space", # 질문창을 여는 단축키. 비우면 쓰지 않음
     "disk_warn_gb": 30,               # 드라이브의 남은 공간이 이 값(GB)보다 적으면 알림
+    "ask_idle_seconds": 10,           # 질문창을 연 뒤 이 초 동안 아무것도 누르지 않으면 닫는다(0이면 안 닫음)
     "shortcuts": None,                # 바로가기 [{name, path, keys}]. 처음 켤 때 자동으로 채운다
     "watch_folders": None,            # 크기를 지켜볼 폴더 [{name, path}]. 처음 켤 때 자동으로 채운다
 }
@@ -728,6 +729,8 @@ class Pet:
         self.history = []          # 이번에 켠 뒤 물은 말(↑ 키로 다시 부른다)
         self.hist_i = 0
         self.panel = None          # 지금 떠 있는 창의 종류
+        self.ask_touch = 0.0       # 질문창에서 마지막으로 무언가 누른 때(자동으로 닫는 기준)
+        self.timers_at = 0.0
         self.brief_auto = False
         self.warned = set()
         self.pending = []          # 숨어 있거나 방해 금지인 동안 밀린 알림
@@ -749,6 +752,8 @@ class Pet:
         u32.SetWindowLongW(self.hwnd, -20, u32.GetWindowLongW(self.hwnd, -20) | 0x80000)   # WS_EX_LAYERED
         self.render()
         self.bubble = Bubble(self)
+        for seq in ("<Key>", "<Button>"):           # 말풍선 안에서 치거나 누르면 자동 닫기 시간을 다시 센다
+            self.bubble.win.bind(seq, lambda e: setattr(self, "ask_touch", time.monotonic()), add="+")
 
         for seq, fn in (("<ButtonPress-1>", self.on_press), ("<B1-Motion>", self.on_motion),
                         ("<ButtonRelease-1>", self.on_release), ("<Button-3>", self.on_right),
@@ -1505,6 +1510,7 @@ class Pet:
                              ("알림", self.show_reminders), ("메모", self.show_memos)], small=True)
             self.text(b.body, "예: 30분 뒤에 빨래 알려 줘 · 블렌더 켜 줘 · 메모 렌즈 닦기\nEnter 보내기 · Esc 닫기 · ↑ 앞서 물은 말",
                       self.small, SUB, wrap=360).pack(anchor="w", pady=(int(7 * self.ui), 0))
+        self.ask_touch = time.monotonic()
         b.show(True)
 
     def route(self, q):
@@ -2147,6 +2153,17 @@ class Pet:
 
     def timers(self, now):
         b = self.bubble
+        if now - self.timers_at > 0.5:              # 전체화면으로 숨어 있던 시간은 세지 않는다
+            self.ask_touch = now
+        self.timers_at = now
+        # 질문창을 열어 두고 한동안 아무것도 누르지 않으면 닫는다.
+        # 글을 쓰다 만 상태이거나 마우스를 말풍선 위에 올려 두었으면 닫지 않는다.
+        idle = float(self.cfg.get("ask_idle_seconds") or 0)
+        if idle > 0 and b.wanted and self.panel == "ask" and not self.asking:
+            if self.entry_text().strip() or getattr(self, "comp", "") or b.contains(*cursor_pos()):
+                self.ask_touch = now
+            elif now - self.ask_touch >= idle:
+                b.hide()
         if b.wanted and b.hide_at and now >= b.hide_at:
             if b.contains(*cursor_pos()):          # 읽고 계신 동안에는 접지 않는다
                 b.hide_at = now + 2
