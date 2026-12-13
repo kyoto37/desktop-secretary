@@ -520,6 +520,8 @@ class Bubble:
         self.hide_at = None
 
     def clear(self):
+        if self.wanted and self.pet.panel in ("ask", "answer"):
+            close_log(self.pet.panel, "[다른 창으로 바뀜]")
         if use_theme(self.pet.cfg["theme"]):
             self.pet.theme_changed()
         self.win.configure(bg=PANEL)
@@ -620,6 +622,8 @@ class Bubble:
             self._appear()
 
     def hide(self):
+        if self.wanted and self.pet.panel in ("ask", "answer"):
+            close_log(self.pet.panel)
         self.wanted = self.sticky = False
         self.hide_at = None
         self._conceal()
@@ -628,6 +632,24 @@ class Bubble:
     @property
     def visible(self):
         return self.wanted and not self.pet.hidden
+
+
+def close_log(panel, note=""):
+    """질문창·답 창이 닫힐 때 무엇이 닫았는지 적어 둔다(저절로 닫히는 문제를 찾기 위해). 200줄까지만 남긴다."""
+    try:
+        import traceback
+        who = " < ".join(f.name for f in reversed(traceback.extract_stack()[:-2][-4:]))
+        path = os.path.join(HERE, "닫힘기록.txt")
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()[-199:]
+        except OSError:
+            lines = []
+        lines.append(f"{dt.datetime.now():%m-%d %H:%M:%S} {panel} {who} {note}\n")
+        with open(path, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- 캐릭터
@@ -1345,6 +1367,10 @@ class Pet:
     def alert(self, s, force=False, extra=None):
         """스스로 알리는 말. 전체화면이라 숨어 있거나 방해 금지면 모아 둔다(force는 방해 금지를 무시)."""
         if self.hidden or (self.cfg["quiet"] and not force):
+            self.pending.append(s)
+            return
+        # 질문창에 글을 쓰거나 답을 보고 계시면 끼어들지 않고 모아 두었다가, 창을 닫은 뒤에 보여 준다
+        if not force and self.bubble.wanted and self.panel in ("ask", "think", "answer"):
             self.pending.append(s)
             return
         if self.state in ("idle", "walk", "sleep"):
@@ -2190,6 +2216,7 @@ class Pet:
             if self.ask_typed or has_text or getattr(self, "comp", "") or self.ime_composing() or b.contains(*cursor_pos()):
                 self.ask_touch = now
             elif now - self.ask_touch >= idle:
+                close_log("ask", f"[자동 닫기 {now - self.ask_touch:.0f}초, 글='{e.get() if e is not None and e.winfo_exists() else None}']")
                 b.hide()
         if b.wanted and b.hide_at and now >= b.hide_at:
             if b.contains(*cursor_pos()):          # 읽고 계신 동안에는 접지 않는다

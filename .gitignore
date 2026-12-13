@@ -4,6 +4,7 @@ config.json
 알림.json
 메모.txt
 error.log
+닫힘기록.txt
 __pycache__/
 *.pyc
 안 쓰는 이미지/
