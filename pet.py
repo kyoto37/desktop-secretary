@@ -237,6 +237,7 @@ DEFAULTS = {
     "quiet": False,                   # 방해 금지: 알림을 모아 두었다가 누르면 보여 준다
     "hotkey": "ctrl+alt+shift+space", # 질문창을 여는 단축키. 비우면 쓰지 않음
     "disk_warn_gb": 30,               # 드라이브의 남은 공간이 이 값(GB)보다 적으면 알림
+    "inline_ime": True,               # 한글 조합 중인 글자를 입력칸 안에 보여 주기(끄면 Windows 기본 조합 창)
     "ask_idle_seconds": 10,           # 질문창을 연 뒤 이 초 동안 아무것도 누르지 않으면 닫는다(0이면 안 닫음)
     "shortcuts": None,                # 바로가기 [{name, path, keys}]. 처음 켤 때 자동으로 채운다
     "watch_folders": None,            # 크기를 지켜볼 폴더 [{name, path}]. 처음 켤 때 자동으로 채운다
@@ -758,6 +759,7 @@ class Pet:
         self.panel = None          # 지금 떠 있는 창의 종류
         self.ask_touch = 0.0       # 질문창에서 마지막으로 무언가 누른 때(자동으로 닫는 기준)
         self.ask_typed = False     # 이번 질문창에서 글을 한 번이라도 쳤는지. 쳤으면 저절로 닫지 않는다
+        self.ime_todo = []         # 한글 조합 글자 표시 할 일(입력기 메시지에서 적고 tick에서 처리)
         self.timers_at = 0.0
         self.brief_auto = False
         self.warned = set()
@@ -950,6 +952,8 @@ class Pet:
     def tick(self):
         now = time.monotonic()
         try:
+            if self.ime_todo:
+                self.apply_ime()
             self.poll()
             if now >= self.next_fs:
                 self.check_fullscreen(now)
@@ -1454,11 +1458,21 @@ class Pet:
         e.bind("<Up>", lambda ev: recall(-1))
         e.bind("<Down>", lambda ev: recall(1))
         self.comp = ""             # 조합 중이라 임시로 보여 주고 있는 글자
+        self.ime_todo = []
         self.root.after(80, lambda: e.winfo_exists() and (e.focus_force(), self.root.after(60, self.hook_ime)))
 
     # --- 한글 입력: 조합 중인 글자를 입력칸 안에 같은 글꼴로 보여 준다 ---
     # 그냥 두면 Windows 입력기가 그 글자를 흰 상자에 다른 글꼴로 따로 그려서, 글자 사이가 벌어져 보인다.
+    # 주의: 아래 proc은 Windows가 Tk의 메시지 처리 한가운데서 부르므로, 여기서 Tk(입력칸·after 등)를 건드리면
+    # Tcl이 꼬여 프로그램이 통째로 죽는다(Fatal Python error: Aborted). 그래서 할 일만 적어 두고 tick에서 처리한다.
+    def apply_ime(self):
+        while self.ime_todo:
+            text = self.ime_todo.pop(0)
+            self.comp_show(text) if text else self.comp_clear()
+
     def hook_ime(self):
+        if not self.cfg.get("inline_ime", True):
+            return
         h = u32.GetFocus()
         if not h or h in self._procs or self.entry is None or not self.entry.winfo_exists():
             return
@@ -1472,7 +1486,6 @@ class Pet:
                 if msg == 0x0281:                           # WM_IME_SETCONTEXT: 입력기의 조합 창을 띄우지 않게 한다
                     lp &= ~0x80000000
                 elif msg == 0x010F:                         # WM_IME_COMPOSITION
-                    self.comp_clear()
                     text = ""
                     if lp & 0x0008:                         # GCS_COMPSTR: 조합 중인 글자
                         himc = imm32.ImmGetContext(hwnd)
@@ -1483,9 +1496,9 @@ class Pet:
                                 imm32.ImmGetCompositionStringW(himc, 0x0008, buf, n)
                                 text = buf.value
                             imm32.ImmReleaseContext(hwnd, himc)
-                    self.root.after(1, lambda: self.comp_show(text))    # 완성된 글자가 들어간 다음에 붙인다
+                    self.ime_todo.append(text)              # 입력칸은 tick에서 고친다(위 설명)
                 elif msg == 0x010E:                         # WM_IME_ENDCOMPOSITION
-                    self.comp_clear()
+                    self.ime_todo.append("")
                 elif msg == 0x010D:                         # WM_IME_STARTCOMPOSITION: 기본 조합 창을 만들지 않는다
                     return 0
             except Exception:
@@ -2188,20 +2201,6 @@ class Pet:
         if self.think is not None and self.think.winfo_exists():
             self.think.configure(text="생각하고 있습니다" + "." * (int(time.monotonic()) % 4))
 
-    @staticmethod
-    def ime_composing():
-        """지금 이 프로그램의 입력칸에서 한글을 조합하는 중인지 Windows 입력기에 직접 묻는다."""
-        h = u32.GetFocus()
-        if not h:
-            return False
-        himc = imm32.ImmGetContext(h)
-        if not himc:
-            return False
-        try:
-            return imm32.ImmGetCompositionStringW(himc, 0x0008, None, 0) > 0
-        finally:
-            imm32.ImmReleaseContext(h, himc)
-
     def touch_ask(self, typed=False):
         self.ask_touch = time.monotonic()
         if typed:
@@ -2218,7 +2217,7 @@ class Pet:
         if idle > 0 and b.wanted and self.panel == "ask" and not self.asking:
             e = self.entry
             has_text = e is not None and e.winfo_exists() and e.get() != ""
-            if self.ask_typed or has_text or getattr(self, "comp", "") or self.ime_composing() or b.contains(*cursor_pos()):
+            if self.ask_typed or has_text or getattr(self, "comp", "") or b.contains(*cursor_pos()):
                 self.ask_touch = now
             elif now - self.ask_touch >= idle:
                 close_log("ask", f"[자동 닫기 {now - self.ask_touch:.0f}초, 글='{e.get() if e is not None and e.winfo_exists() else None}']")

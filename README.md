@@ -195,6 +195,7 @@
 | `usage_check_minutes` | 30 | AI 사용량을 스스로 확인하는 간격(분). 0이면 안 함 |
 | `usage_warn_percent` | 80 | 이 값 이상이면 알림 |
 | `disk_warn_gb` | 30 | 드라이브의 남은 공간이 이 값(GB)보다 적으면 알림 |
+| `inline_ime` | true | 한글 조합 중인 글자를 입력칸 안에 보여 주기. false면 Windows 기본 조합 창을 씀 |
 | `ask_idle_seconds` | 10 | 질문창을 연 뒤 이 초 동안 아무것도 누르지 않으면 닫기. 0이면 닫지 않음 |
 | `remind_after_days` | 7 | 마지막 점검 뒤 이 일수가 지나면 점검 권유. 0이면 안 함 |
 | `shortcuts` | (자동) | 바로가기 목록. 항목마다 `name`(이름), `path`(위치), `keys`(말로 부를 단어들) |
