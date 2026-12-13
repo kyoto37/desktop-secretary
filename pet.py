@@ -758,7 +758,6 @@ class Pet:
         self.hist_i = 0
         self.panel = None          # 지금 떠 있는 창의 종류
         self.ask_touch = 0.0       # 질문창에서 마지막으로 무언가 누른 때(자동으로 닫는 기준)
-        self.ask_typed = False     # 이번 질문창에서 글을 한 번이라도 쳤는지. 쳤으면 저절로 닫지 않는다
         self.ime_todo = []         # 한글 조합 글자 표시 할 일(입력기 메시지에서 적고 tick에서 처리)
         self.timers_at = 0.0
         self.brief_auto = False
@@ -782,9 +781,9 @@ class Pet:
         u32.SetWindowLongW(self.hwnd, -20, u32.GetWindowLongW(self.hwnd, -20) | 0x80000)   # WS_EX_LAYERED
         self.render()
         self.bubble = Bubble(self)
-        # 말풍선 안에서 누르면 자동 닫기 시간을 다시 세고, 글을 치면 아예 닫지 않는다
-        self.bubble.win.bind("<Button>", lambda e: self.touch_ask(), add="+")
-        self.bubble.win.bind("<Key>", lambda e: self.touch_ask(typed=True), add="+")
+        # 말풍선 안에서 치거나 누르면 자동 닫기 시간을 처음부터 다시 센다
+        for seq in ("<Button>", "<Key>"):
+            self.bubble.win.bind(seq, lambda e: setattr(self, "ask_touch", time.monotonic()), add="+")
 
         for seq, fn in (("<ButtonPress-1>", self.on_press), ("<B1-Motion>", self.on_motion),
                         ("<ButtonRelease-1>", self.on_release), ("<Button-3>", self.on_right),
@@ -1482,7 +1481,7 @@ class Pet:
             try:
                 # 키 입력·한글 조합은 Tk의 키 이벤트로 안 잡힐 때가 있어서 여기서도 "글을 치는 중"으로 표시한다
                 if msg in (0x0100, 0x0102, 0x010D, 0x010F):  # WM_KEYDOWN, WM_CHAR, IME 조합 시작·진행
-                    self.ask_typed = True
+                    self.ask_touch = time.monotonic()
                 if msg == 0x0281:                           # WM_IME_SETCONTEXT: 입력기의 조합 창을 띄우지 않게 한다
                     lp &= ~0x80000000
                 elif msg == 0x010F:                         # WM_IME_COMPOSITION
@@ -1560,7 +1559,6 @@ class Pet:
             self.text(b.body, "예: 30분 뒤에 빨래 알려 줘 · 블렌더 켜 줘 · 메모 렌즈 닦기\nEnter 보내기 · Esc 닫기 · ↑ 앞서 물은 말",
                       self.small, SUB, wrap=360).pack(anchor="w", pady=(int(7 * self.ui), 0))
         self.ask_touch = time.monotonic()
-        self.ask_typed = False
         b.show(True)
 
     def route(self, q):
@@ -2201,25 +2199,16 @@ class Pet:
         if self.think is not None and self.think.winfo_exists():
             self.think.configure(text="생각하고 있습니다" + "." * (int(time.monotonic()) % 4))
 
-    def touch_ask(self, typed=False):
-        self.ask_touch = time.monotonic()
-        if typed:
-            self.ask_typed = True
-
     def timers(self, now):
         b = self.bubble
         if now - self.timers_at > 0.5:              # 전체화면으로 숨어 있던 시간은 세지 않는다
             self.ask_touch = now
         self.timers_at = now
-        # 질문창을 열어 두고 한동안 아무것도 누르지 않으면 닫는다.
-        # 글을 한 글자라도 쳤거나(지운 뒤에도), 마우스를 말풍선 위에 올려 두었으면 닫지 않는다.
+        # 질문창에서 마지막으로 치거나 누른 뒤 idle초 동안 아무것도 안 하면 닫는다(써 둔 글이 있어도).
         idle = float(self.cfg.get("ask_idle_seconds") or 0)
         if idle > 0 and b.wanted and self.panel == "ask" and not self.asking:
             e = self.entry
-            has_text = e is not None and e.winfo_exists() and e.get() != ""
-            if self.ask_typed or has_text or getattr(self, "comp", "") or b.contains(*cursor_pos()):
-                self.ask_touch = now
-            elif now - self.ask_touch >= idle:
+            if now - self.ask_touch >= idle:
                 close_log("ask", f"[자동 닫기 {now - self.ask_touch:.0f}초, 글='{e.get() if e is not None and e.winfo_exists() else None}']")
                 b.hide()
         if b.wanted and b.hide_at and now >= b.hide_at:
