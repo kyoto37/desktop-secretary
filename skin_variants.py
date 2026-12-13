@@ -43,42 +43,110 @@ def _band(d, tf, r0, r1, a0, a1, color, cx=CX, cy=CY):
 
 
 # ------------------------------------------------------------------ 그리는 법
-def draw_slime(d, tf, f, c):
-    """바닥에 붙어 사는 말랑한 덩어리. 구르지 않고, 몸을 늘였다 줄였다 하며 기어간다."""
-    t, lower, upper, core = c["t"], c["lower"], c["upper"], c["core"]
-    wob = f.p[6]
-    moving = min(1.0, abs(f.lag) * 1.6)
-    crawl = math.sin(t * 9.0) * 0.07 * moving               # 기어갈 때 몸이 늘었다 줄었다 한다
-    rx, ry, base = 80.0 * (1 + crawl), 112.0 * (1 - crawl) + f.p[4] * 1.5, 200.0
-    lean = -f.lag * 16 + f.cx * 1.4                          # 가는 반대쪽으로 머리가 처지고, 멈추면 앞으로 쏠린다
-    body, n = [], 64
+def _disc(d, tf, x, y, r, color):
+    if r > 0.4:
+        _dot(d, tf, x, y, r, color)
+
+
+def _slime_outline(cx, base, rx, ry, lean, t, wob, crawl, n=56):
+    """바닥에 앉은 젤리의 윤곽. 둥근 지붕이 출렁이고, 아래는 바닥에 눌려 넓게 퍼진 채 평평하게 닿는다."""
+    h = ry * 0.60
+    cy0 = base - ry + h                                       # 타원의 가운데. 아래쪽은 바닥(base + 11)에서 잘린다
+    floor = base + 11
+    pts = []
     for i in range(n):
         th = 2 * math.pi * i / n
-        cs, sn = math.cos(th), math.sin(th)
-        x = math.copysign(abs(cs) ** 0.82, cs) * rx
-        if sn >= 0:                                           # 위쪽: 둥근 지붕. 끝자락이 출렁인다
-            k = 1 + wob * 1.6 * (0.6 * math.sin(3 * th + t * 1.7) + 0.4 * math.sin(5 * th - t * 1.2))
-            body.append(tf(CX + x * (1 + 0.04 * math.sin(t * 1.3)) + lean * sn ** 1.5, base - ry * sn ** 0.9 * k))
-        else:                                                 # 아래쪽: 바닥에 퍼진 자락
-            body.append(tf(CX + x * 1.06, base + 18.5 * (-sn) ** 0.55))
-    skin = _mix(lower, upper, 0.55)
-    d.polygon(body, fill=skin + (232,))
-    # 안쪽의 더 밝은 살(겹쳐 보이게)과 빛 받는 자리
-    inner = []
-    for i in range(40):
-        th = 2 * math.pi * i / 40
-        inner.append(tf(CX + lean * 0.7 + 58 * math.cos(th), 150 - (ry - 112) * 0.6 + 50 * math.sin(th) * (1 + crawl)))
-    d.polygon(inner, fill=_mix(skin, upper, 0.7) + (236,))
-    hx, hy = CX - 34 + lean, 128 - (ry - 112) * 0.8
-    d.polygon([tf(hx + 15 * math.cos(a / 6) - 7 * math.sin(a / 6) * 0.5, hy + 9 * math.sin(a / 6) - 8 * math.cos(a / 6))
-               for a in range(38)], fill=_mix(upper, (255, 255, 255), 0.6) + (236,))
-    # 핵과, 몸 안을 떠다니는 방울
-    kx, ky = CX + c["look"][0] * 1.5 + f.cx * 1.6 + lean * 0.5, 158 + f.p[8] + c["look"][1] - (ry - 112) * 0.4
-    _blob(d, tf, kx, ky, f.p[7] * 0.66, t, c["core_c"] + (255,), 0.06)
+        cs, sn = math.cos(th), math.sin(th)                   # sn > 0 이 아래쪽
+        wave = wob * 70 * (0.5 * math.sin(3 * th + t * 2.6) + 0.3 * math.sin(5 * th - t * 3.7))
+        wave += 1.6 * math.sin(2 * th + t * 1.4)              # 가만히 있어도 살짝 숨 쉬듯 일렁인다
+        skirt = 1 + 0.16 * sn * sn if sn > 0 else 1 - 0.07 * sn * sn
+        x = cx + (rx * skirt * (1 + crawl) + wave) * cs
+        y = min(cy0 + (h * 1.12 if sn > 0 else h) * sn + wave * 0.7 * (sn < 0), floor)
+        up = max(0.0, (cy0 - y) / h)                          # 위로 갈수록 가는 반대쪽으로 처진다
+        pts.append((x + lean * up ** 1.4, y))
+    return pts
+
+
+def draw_slime(d, tf, f, c):
+    """바닥에 붙어 사는 말랑한 젤리. 구르지 않고, 몸을 늘였다 줄였다 하며 기어간다.
+    ChatGPT·Gemini 젤리 시안에서 겹겹의 살(어두운 테두리 → 밝은 속살), 윤기, 떠오르는 방울, 둥근 핵을 가져왔다."""
+    t, lower, upper = c["t"], c["lower"], c["upper"]
+    white = (255, 255, 255)
+    sleep = min(max(f.p[13], 0.0), 1.0)
+    wob = f.p[6] * (1 - 0.6 * sleep)
+    moving = min(1.0, abs(f.lag) * 1.6)
+    crawl = math.sin(t * 9.0) * 0.06 * moving                # 기어갈 때 몸이 늘었다 줄었다 한다
+    work = c["pose"] == "work"
+    base = 203.0
+    rx = 74.0 * (1 + crawl) + f.p[4] * 0.5 + 8 * sleep
+    ry = (104.0 + f.p[4] * 1.3) * (1 - crawl * 1.4) * (1 - 0.30 * sleep)
+    lean = -f.lag * 18 + f.cx * 1.4                          # 가는 반대쪽으로 머리가 처지고, 멈추면 앞으로 쏠린다
+
+    # 바닥 그림자
+    sw = rx * 1.05
+    d.ellipse((*tf(CX - sw, base + 12), *tf(CX + sw, base + 21)), fill=(0, 0, 0, 46))
+
+    out = _slime_outline(CX, base, rx, ry, lean, t, wob, crawl)
+    top_y = base - ry
+    # 겹겹의 살: 테두리는 짙고 안으로 갈수록 밝다. 속살은 위쪽(빛 받는 쪽)으로 치우친다
+    def shrink(pts, k, ox, oy):
+        return [(ox + (x - ox) * k, oy + (y - oy) * k) for x, y in pts]
+    d.polygon([tf(x, y) for x, y in out], fill=_mix(lower, (0, 0, 0), 0.10) + (255,))
+    mid = shrink(out, 0.92, CX + lean * 0.3, base - ry * 0.40)
+    d.polygon([tf(x, y) for x, y in mid], fill=_mix(lower, upper, 0.42 - 0.18 * sleep) + (255,))
+    inner = shrink(out, 0.70, CX + lean * 0.45 - 4, base - ry * 0.58)
+    d.polygon([tf(x, y) for x, y in inner], fill=_mix(lower, upper, 0.80 - 0.32 * sleep) + (255,))
+
+    # 몸 안에서 천천히 떠오르는 방울(생각 중에는 빙글빙글 돈다)
+    bub = _mix(upper, white, 0.55 - 0.30 * sleep) + (255,)
+    for i in range(4):
+        if work:
+            a = t * 2.6 + i * math.pi / 2
+            bx, by, r = CX + lean * 0.5 + 34 * math.cos(a), base - ry * 0.45 + 24 * math.sin(a), 3.6 + (i % 2) * 1.5
+        else:
+            ph = (t * (0.22 - 0.14 * sleep) + i * 0.27) % 1.0
+            bx = CX + lean * ph + math.sin(i * 2.4 + t * 1.1) * 30
+            by = base - 10 - ph * ry * 0.78
+            r = math.sin(ph * math.pi) * (4.8 - (i % 2) * 1.5) * (1 - 0.4 * sleep)
+        _disc(d, tf, bx, by, r, bub)
+
+    # 핵: 몸 아래쪽에 잠긴 따뜻한 노른자. 관성으로 출렁이고 마우스를 본다
+    core = c["core_c"]
+    kr = f.p[7] * 0.84
+    kx = CX + c["look"][0] * 1.4 + f.cx * 1.5 + lean * 0.45
+    ky = base - ry * 0.36 + f.p[8] * 0.8 + c["look"][1] + 2.2 * math.sin(t * 2.3) * (1 - sleep)
+    _disc(d, tf, kx, ky, kr, _mix(core, lower, 0.30) + (255,))
+    _disc(d, tf, kx - 0.07 * kr, ky - 0.08 * kr, kr * 0.84, core + (255,))
+    _disc(d, tf, kx - 0.33 * kr, ky - 0.38 * kr, kr * 0.20, _mix(core, white, 0.70 - 0.45 * sleep) + (255,))
+
+    # 윤기: 왼쪽 위의 굽은 빛줄기와 작은 점
+    gl = _mix(upper, white, 0.78 - 0.40 * sleep) + (235,)
+    arc = []
+    for k in range(13):
+        a = math.radians(200 + k * 5.5)
+        arc.append((CX - 6 + lean * 0.75 + rx * 0.66 * math.cos(a), top_y + ry * 0.62 + ry * 0.50 * math.sin(a)))
+    thick = [(x + 4.5, y + 5.5) for x, y in reversed(arc)]
+    d.polygon([tf(x, y) for x, y in arc + thick], fill=gl)
+    _disc(d, tf, CX + lean * 0.85 + rx * 0.08, top_y + 16, 4.0, gl)
+
+    # 신호 방울: 몸 둘레를 따라 돈다
     a = math.radians(f.dot_a)
-    orbit = 40 if c["pose"] != "sleep" else 26
-    _dot(d, tf, kx + orbit * math.cos(a), ky + orbit * 0.62 * math.sin(a), f.p[12] * 0.5, c["core_c"] + (255,))
-    _dot(d, tf, kx - orbit * 0.8 * math.cos(a + 1), ky - 26 + 8 * math.sin(t * 1.4), 3.6, _mix(upper, (255, 255, 255), 0.5) + (236,))
+    orbit = 0.55 if c["pose"] != "sleep" else 0.40
+    sx = kx + rx * orbit * math.cos(a)
+    sy = ky + ry * orbit * 0.55 * math.sin(a)
+    sr = f.p[12] * 0.48 * (1 - 0.3 * sleep)
+    _disc(d, tf, sx, sy, sr, lower + (255,))
+    _disc(d, tf, sx - 0.12 * sr, sy - 0.12 * sr, sr * 0.72, _mix(upper, white, 0.25 - 0.2 * sleep) + (255,))
+
+    # 기어가거나 뛸 때 뒤로 떨어지는 작은 방울
+    if moving > 0.25 or f.air > 0.15:
+        side = -1 if f.lag >= 0 else 1
+        for k in range(2):
+            br = (5.5 - 1.8 * k) * min(1.0, max(moving, f.air))
+            bx = CX + side * (rx + 8 + 11 * k)
+            by = base + 6 - 9 * k + 2.5 * math.sin(t * 6 + k * 2)
+            _disc(d, tf, bx, by, br, lower + (255,))
+            _disc(d, tf, bx - br * 0.25, by - br * 0.3, br * 0.35, _mix(upper, white, 0.7) + (255,))
 
 
 def draw_scifi(d, tf, f, c):
