@@ -239,6 +239,7 @@ DEFAULTS = {
     "disk_warn_gb": 30,               # 드라이브의 남은 공간이 이 값(GB)보다 적으면 알림
     "inline_ime": True,               # 한글 조합 중인 글자를 입력칸 안에 보여 주기(끄면 Windows 기본 조합 창)
     "walk_area": 0.25,                # 혼자 돌아다니는 범위: 화면 오른쪽 끝에서 화면 너비의 이 비율까지(1이면 화면 전체)
+    "flicker_log": True,              # 터미널 창이 잠깐 떴다 사라질 때 무엇이 띄웠는지 깜빡임기록.txt에 남기기
     "ask_idle_seconds": 10,           # 질문창을 연 뒤 이 초 동안 아무것도 누르지 않으면 닫는다(0이면 안 닫음)
     "shortcuts": None,                # 바로가기 [{name, path, keys}]. 처음 켤 때 자동으로 채운다
     "watch_folders": None,            # 크기를 지켜볼 폴더 [{name, path}]. 처음 켤 때 자동으로 채운다
@@ -805,6 +806,13 @@ class Pet:
         self.var_theme = tk.StringVar(value=self.cfg["theme"] if self.cfg["theme"] in THEMES else "auto")
         self.pal_target = None
         self.next_sample = self.next_pal = 0.0
+
+        if self.cfg.get("flicker_log", True):      # 터미널 창이 뜰 때마다 누가 띄웠는지 깜빡임기록.txt에 남긴다
+            try:
+                import flicker_log
+                flicker_log.start(os.path.join(HERE, "깜빡임기록.txt"))
+            except Exception:
+                pass
 
         self.hot_tid = None
         if self.cfg["hotkey"]:
