@@ -533,6 +533,7 @@ class Bubble:
         self.pet.cleared()
 
     def show(self, sticky=False, secs=5):
+        self.pet.ask_touch = time.monotonic()      # 창이 새로 뜨거나 바뀌면 자동 닫기 시간을 처음부터 센다
         self.sticky, self.secs, self.wanted = sticky, secs, True
         self.hide_at = None
         if not self.pet.hidden:
@@ -666,6 +667,7 @@ GIB = 1024 ** 3
 
 class Pet:
     TICK = 16   # ms. 1초에 60번쯤 움직인다
+    IDLE_PANELS = ("ask", "answer", "usage", "shortcuts", "reminders", "memos", "confirm")   # 저절로 닫는 창
 
     def __init__(self):
         self.cfg = load_config()
@@ -2218,13 +2220,14 @@ class Pet:
         if now - self.timers_at > 0.5:              # 전체화면으로 숨어 있던 시간은 세지 않는다
             self.ask_touch = now
         self.timers_at = now
-        # 질문창에서 마지막으로 치거나 누른 뒤 idle초 동안 아무것도 안 하면 닫는다(써 둔 글이 있어도).
+        # 비서를 눌러 연 창(질문창, 답, 사용량, 바로가기, 알림 목록, 메모, 정리 확인)은
+        # 마지막으로 치거나 누른 뒤 idle초 동안 아무것도 안 하면 닫는다(써 둔 글이 있어도).
+        # 스스로 띄운 알림·울린 타이머·점검 결과·브리핑, 생각 중이거나 점검 중일 때는 닫지 않는다.
         idle = float(self.cfg.get("ask_idle_seconds") or 0)
-        if idle > 0 and b.wanted and self.panel == "ask" and not self.asking:
-            e = self.entry
-            if now - self.ask_touch >= idle:
-                close_log("ask", f"[자동 닫기 {now - self.ask_touch:.0f}초, 글='{e.get() if e is not None and e.winfo_exists() else None}']")
-                b.hide()
+        if (idle > 0 and b.wanted and self.panel in self.IDLE_PANELS and not self.asking
+                and self.job is None and now - self.ask_touch >= idle):
+            close_log(self.panel, f"[자동 닫기 {now - self.ask_touch:.0f}초]")
+            b.hide()
         if b.wanted and b.hide_at and now >= b.hide_at:
             if b.contains(*cursor_pos()):          # 읽고 계신 동안에는 접지 않는다
                 b.hide_at = now + 2
