@@ -237,6 +237,7 @@ DEFAULTS = {
     "quiet": False,                   # 방해 금지: 알림을 모아 두었다가 누르면 보여 준다
     "hotkey": "ctrl+alt+shift+space", # 질문창을 여는 단축키. 비우면 쓰지 않음
     "disk_warn_gb": 30,               # 드라이브의 남은 공간이 이 값(GB)보다 적으면 알림
+    "disk_change_alerts": False,      # 드라이브 남은 공간이 크게 줄거나 지켜보는 폴더가 커지면 알리기(기본 끔)
     "inline_ime": True,               # 한글 조합 중인 글자를 입력칸 안에 보여 주기(끄면 Windows 기본 조합 창)
     "walk_area": 0.25,                # 혼자 돌아다니는 범위: 화면 오른쪽 끝에서 화면 너비의 이 비율까지(1이면 화면 전체)
     "flicker_log": True,              # 터미널 창이 잠깐 떴다 사라질 때 무엇이 띄웠는지 깜빡임기록.txt에 남기기
@@ -803,6 +804,7 @@ class Pet:
         self.var_color = tk.BooleanVar(value=bool(self.cfg["adaptive_color"]))
         self.var_quiet = tk.BooleanVar(value=bool(self.cfg["quiet"]))
         self.var_brief = tk.BooleanVar(value=bool(self.cfg["daily_briefing"]))
+        self.var_diskchg = tk.BooleanVar(value=bool(self.cfg["disk_change_alerts"]))
         self.var_theme = tk.StringVar(value=self.cfg["theme"] if self.cfg["theme"] in THEMES else "auto")
         self.pal_target = None
         self.next_sample = self.next_pal = 0.0
@@ -1294,6 +1296,7 @@ class Pet:
         s.add_checkbutton(label="전체화면일 때 숨기", variable=self.var_fs, command=self.apply_toggles)
         s.add_checkbutton(label="하루 한 번 브리핑 보여 주기", variable=self.var_brief, command=self.apply_toggles)
         s.add_checkbutton(label="AI 사용량이 높으면 알려 주기", variable=self.var_auto, command=self.apply_toggles)
+        s.add_checkbutton(label="디스크 용량이 줄면 알려 주기", variable=self.var_diskchg, command=self.apply_toggles)
         s.add_checkbutton(label="Windows 시작할 때 자동 실행", variable=self.var_startup, command=self.toggle_startup)
         s.add_separator()
         look = tk.Menu(s, tearoff=0, font=self.small)
@@ -1934,15 +1937,16 @@ class Pet:
         today = dt.date.today().isoformat()
         rec_all = self.st.setdefault("disk", {})
         msgs = []
+        changes = bool(self.cfg["disk_change_alerts"])   # 끄면 '줄었다'는 말은 하지 않고 기록만 한다
         for d in helpers.drives():
             L, free = d["letter"], d["free"]
             rec = rec_all.get(L)
             if not rec or rec.get("date") != today:
-                if rec and rec["free"] - free >= 10 * GIB:
+                if changes and rec and rec["free"] - free >= 10 * GIB:
                     msgs.append(f"{L}: 드라이브의 남은 공간이 지난번({rec['date'][5:].replace('-', '/')})보다 "
                                 f"{helpers.gb(rec['free'] - free)} 줄었습니다. 지금 {helpers.gb(free)} 남았습니다.")
                 rec = rec_all[L] = {"date": today, "free": free, "low": False, "drop": False}
-            if not rec.get("drop") and rec["free"] - free >= 15 * GIB:
+            if changes and not rec.get("drop") and rec["free"] - free >= 15 * GIB:
                 rec["drop"] = True
                 msgs.append(f"{L}: 드라이브가 오늘 들어 {helpers.gb(rec['free'] - free)} 줄었습니다. "
                             f"지금 {helpers.gb(free)} 남았습니다. 녹화나 큰 내려받기가 돌고 있는지 확인해 보세요.")
@@ -1975,7 +1979,7 @@ class Pet:
             if size is None:
                 continue
             old = recs.get(p)
-            if old and size - old["size"] >= 5 * GIB:
+            if self.cfg["disk_change_alerts"] and old and size - old["size"] >= 5 * GIB:
                 msgs.append(f"{names.get(p, p)}가 지난번({old['date'][5:].replace('-', '/')})보다 "
                             f"{helpers.gb(size - old['size'])} 늘어 {helpers.gb(size)}가 됐습니다.")
                 grown = p
@@ -2303,6 +2307,7 @@ class Pet:
         self.cfg["hide_on_fullscreen"] = self.var_fs.get()
         self.cfg["adaptive_color"] = self.var_color.get()
         self.cfg["daily_briefing"] = self.var_brief.get()
+        self.cfg["disk_change_alerts"] = self.var_diskchg.get()
         self.cfg["quiet"] = self.var_quiet.get()
         self.cfg["theme"] = self.var_theme.get()
         if self.var_auto.get() != (int(self.cfg["usage_check_minutes"]) > 0):
