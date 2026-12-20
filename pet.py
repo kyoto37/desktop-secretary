@@ -241,6 +241,12 @@ DEFAULTS = {
     "walk_area": 0.25,                # 혼자 돌아다니는 범위: 화면 오른쪽 끝에서 화면 너비의 이 비율까지(1이면 화면 전체)
     "flicker_log": True,              # 터미널 창이 잠깐 떴다 사라질 때 무엇이 띄웠는지 깜빡임기록.txt에 남기기
     "ask_idle_seconds": 10,           # 질문창을 연 뒤 이 초 동안 아무것도 누르지 않으면 닫는다(0이면 안 닫음)
+    "briefing_news": True,            # 브리핑에 '어제의 소식'(아래 주제) 넣기. 클로드가 웹에서 찾아 정리한다
+    "news_topics": [                  # 어제 소식으로 챙길 주제(한 줄에 하나, 자유롭게 고쳐 쓰기)
+        "Claude·Gemini·ChatGPT(OpenAI)의 새 모델 출시나 큰 기능 발표",
+        "우마무스메 프리티 더비 한국 서버(카카오게임즈)의 새 육성마·새 서포트 카드 출시(가챠 픽업 시작)",
+    ],
+    "news_model": "",                 # 소식 모으기에 쓸 모델. 비우면 claude_model, 그것도 비면 기본 모델
     "shortcuts": None,                # 바로가기 [{name, path, keys}]. 처음 켤 때 자동으로 채운다
     "watch_folders": None,            # 크기를 지켜볼 폴더 [{name, path}]. 처음 켤 때 자동으로 채운다
 }
@@ -391,6 +397,51 @@ class Bridge:
             raise RuntimeError(str(j.get("result") or "클로드가 답하지 못했습니다."))
         self.claude_sid = j.get("session_id")
         return str(j.get("result") or "").strip()
+
+    # --- 어제의 소식 (클로드가 웹 검색으로 모아 정리) ---
+    def collect_news(self, day, topics):
+        """day(date) 하루 동안 topics에 맞는 소식을 [{topic, title, detail, url}]로 돌려준다. 없으면 빈 목록."""
+        exe = self.claude_exe()
+        if not exe:
+            raise RuntimeError("Claude Code 실행 파일을 찾지 못했습니다.")
+        cwd = os.path.join(HERE, "대화")
+        os.makedirs(cwd, exist_ok=True)
+        when = f"{day.year}년 {day.month}월 {day.day}일({WEEKDAYS[day.weekday()]})"
+        prompt = (
+            f"한국 시간 기준 {when} 하루 동안 나온 소식 가운데 아래 주제에 맞는 것만 웹 검색으로 찾아 주세요.\n"
+            + "\n".join(f"- {t}" for t in topics) + "\n\n"
+            "규칙:\n"
+            f"- 그날(한국 시간으로 {day.month}월 {day.day}일, 미국 시간 기준이면 그 전날 오후~그날)에 실제로 발표·출시·시작된 것만. "
+            "예고만 있었던 것, 소문, 며칠 전 소식을 다시 다룬 기사는 빼 주세요.\n"
+            "- 같은 일은 하나로 묶고, 중요한 것부터 최대 6개.\n"
+            "- 해당하는 소식이 없으면 빈 배열을 주세요. 지어내지 마세요.\n"
+            "- 답은 설명 없이 JSON 배열 하나만: "
+            '[{"topic": "AI" 또는 "우마무스메" 같은 짧은 분류, "title": "한 줄 요약(40자 안쪽)", '
+            '"detail": "무엇이 달라지는지 한두 문장", "url": "출처 주소"}]'
+        )
+        cmd = [exe, "-p", "--output-format", "json", "--tools", "WebSearch,WebFetch",
+               "--allowedTools", "WebSearch,WebFetch", "--strict-mcp-config"]
+        model = self.cfg.get("news_model") or self.cfg.get("claude_model")
+        if model:
+            cmd += ["--model", model]
+        p = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, timeout=600, cwd=cwd,
+                           creationflags=0x08000000)
+        try:
+            j = json.loads(p.stdout.decode("utf-8", "replace"))
+        except ValueError:
+            err = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
+            raise RuntimeError(err[-300:] or f"응답이 없습니다. (종료 코드 {p.returncode})")
+        if j.get("is_error"):
+            raise RuntimeError(str(j.get("result") or "클로드가 답하지 못했습니다."))
+        text = str(j.get("result") or "")
+        m = re.search(r"\[.*\]", text, re.S)
+        if not m:
+            raise RuntimeError("소식 목록을 읽지 못했습니다.")
+        items = []
+        for it in json.loads(m.group(0)):
+            if isinstance(it, dict) and str(it.get("title", "")).strip():
+                items.append({k: str(it.get(k) or "").strip() for k in ("topic", "title", "detail", "url")})
+        return items[:6]
 
     # --- PC 정리·점검 ---
     def run_maintenance(self, report_only, on_step):
@@ -778,6 +829,8 @@ class Pet:
         self.next_folders = now + 90
         self.reminded_on = None
         self.folders_busy = False
+        self.news_busy = False
+        self.news_err = None
 
         r.geometry(f"{self.w}x{self.h}+{int(self.x)}+{int(self.y)}")
         r.update_idletasks()
@@ -803,6 +856,7 @@ class Pet:
         self.var_color = tk.BooleanVar(value=bool(self.cfg["adaptive_color"]))
         self.var_quiet = tk.BooleanVar(value=bool(self.cfg["quiet"]))
         self.var_brief = tk.BooleanVar(value=bool(self.cfg["daily_briefing"]))
+        self.var_news = tk.BooleanVar(value=bool(self.cfg["briefing_news"]))
         self.var_theme = tk.StringVar(value=self.cfg["theme"] if self.cfg["theme"] in THEMES else "auto")
         self.pal_target = None
         self.next_sample = self.next_pal = 0.0
@@ -819,6 +873,7 @@ class Pet:
             threading.Thread(target=self.hotkey_loop, daemon=True).start()
 
         today = dt.date.today().isoformat()
+        r.after(1500, self.request_news)               # 어제의 소식은 오래 걸리니 미리 모아 둔다(하루 한 번)
         if self.cfg["daily_briefing"] and self.st.get("briefed") != today:
             r.after(900, lambda: self.say(self.greeting() + " 오늘의 브리핑을 준비하고 있습니다.", 5))
             r.after(3200, lambda: self.show_briefing(auto=True))
@@ -1293,6 +1348,7 @@ class Pet:
         s.add_checkbutton(label="돌아다니기", variable=self.var_walk, command=self.apply_toggles)
         s.add_checkbutton(label="전체화면일 때 숨기", variable=self.var_fs, command=self.apply_toggles)
         s.add_checkbutton(label="하루 한 번 브리핑 보여 주기", variable=self.var_brief, command=self.apply_toggles)
+        s.add_checkbutton(label="브리핑에 어제의 소식 넣기", variable=self.var_news, command=self.apply_toggles)
         s.add_checkbutton(label="AI 사용량이 높으면 알려 주기", variable=self.var_auto, command=self.apply_toggles)
         s.add_checkbutton(label="Windows 시작할 때 자동 실행", variable=self.var_startup, command=self.toggle_startup)
         s.add_separator()
@@ -1876,6 +1932,9 @@ class Pet:
             for line in "\n".join(notes).split("\n"):
                 self.text(b.body, "· " + line, fg=MID, wrap=440).pack(anchor="w")
 
+        if self.cfg["briefing_news"]:
+            self.news_block(now.date(), redraw)
+
         self.section("디스크")
         self.disk_block(b.body).pack(anchor="w")
         folders = [(f["name"], self.st.get("folders", {}).get(f["path"]), f["path"]) for f in self.cfg["watch_folders"]]
@@ -1928,6 +1987,73 @@ class Pet:
             b.show(False, 45)          # 스스로 띄운 브리핑은 잠시 뒤 알아서 접는다(마우스를 올려 두면 남는다)
         else:
             b.show(True)
+
+    # ------------------------------------------------------------ 어제의 소식 (AI 새 모델 · 우마무스메 등)
+    def request_news(self, force=False):
+        if not self.cfg["briefing_news"] or self.news_busy:
+            return
+        today = dt.date.today()
+        rec = self.st.get("news") or {}
+        if not force and rec.get("date") == today.isoformat():
+            return
+        if not force and self.news_err and time.monotonic() - self.news_err[0] < 30 * 60:
+            return                                       # 실패했으면 30분 쉬었다가 다시
+        self.news_busy = True
+        day = today - dt.timedelta(days=1)
+        topics = [t for t in (self.cfg["news_topics"] or []) if str(t).strip()]
+
+        def work():
+            try:
+                self.q.put(("news", today.isoformat(), self.bridge.collect_news(day, topics), None))
+            except Exception as e:
+                self.q.put(("news", today.isoformat(), None, e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_news(self, date, items, err):
+        self.news_busy = False
+        if err is not None:
+            self.news_err = (time.monotonic(), str(err))
+        else:
+            self.news_err = None
+            self.st["news"] = {"date": date, "items": items}
+            helpers.save_json("상태.json", self.st)
+        if self.panel == "brief" and self.bubble.wanted:
+            self.show_briefing(auto=self.brief_auto, redraw=True)
+
+    def news_block(self, today, redraw):
+        b, s = self.bubble, self.ui
+        y = today - dt.timedelta(days=1)
+        self.section(f"어제의 소식 ({y.month}/{y.day})")
+        rec = self.st.get("news") or {}
+        if rec.get("date") != today.isoformat():
+            if not redraw:
+                self.request_news()
+            if self.news_busy:
+                self.text(b.body, "웹에서 찾아 정리하고 있습니다… (1~2분)", self.small, SUB).pack(anchor="w")
+            elif self.news_err:
+                msg = self.news_err[1].splitlines()[-1] if self.news_err[1] else ""
+                self.text(b.body, "소식을 모으지 못했습니다. " + msg[:80], self.small, MID, wrap=440).pack(anchor="w")
+                self.button_row([("다시 모으기", lambda: (self.request_news(force=True),
+                                                       self.show_briefing(auto=self.brief_auto, redraw=True)))],
+                                small=True, pady=2)
+            return
+        items = rec.get("items") or []
+        if not items:
+            self.text(b.body, "챙겨 보실 만한 소식은 없었습니다.", self.small, SUB).pack(anchor="w")
+            return
+        for it in items:
+            row = tk.Frame(b.body, bg=PANEL)
+            row.pack(anchor="w", fill="x", pady=(0, int(3 * s)))
+            head = tk.Label(row, text=(f"[{it['topic']}] " if it.get("topic") else "") + it["title"], bg=PANEL,
+                            fg=INK, font=self.bold, justify="left", anchor="w", wraplength=int(440 * s))
+            head.pack(anchor="w")
+            if it.get("detail"):
+                self.text(row, it["detail"], self.small, SUB, wrap=440).pack(anchor="w")
+            if it.get("url", "").startswith("http"):
+                for w in (head,):
+                    w.configure(cursor="hand2")
+                    w.bind("<ButtonRelease-1>", lambda e, u=it["url"]: os.startfile(u))
 
     # ------------------------------------------------------------ 디스크·큰 폴더 지켜보기 (알리기만 하고 지우지 않는다)
     def check_disk(self):
@@ -2217,6 +2343,8 @@ class Pet:
             self.fire_reminders()
         # PC를 며칠씩 켜 두어도 하루 한 번은 브리핑을 보여 준다(아침 8시 뒤, 아무 창도 떠 있지 않을 때)
         now = dt.datetime.now()
+        if now.hour >= 7 and now.minute % 10 == 0 and now.second == 0:
+            self.request_news()                          # 켜 둔 채 날이 바뀌면 아침 브리핑 전에 미리 모은다
         if (self.cfg["daily_briefing"] and now.hour >= 8 and now.second < 2 and not self.hidden and not self.cfg["quiet"]
                 and not self.bubble.wanted and self.job is None and self.st.get("briefed") != now.date().isoformat()):
             self.show_briefing(auto=True)
@@ -2293,6 +2421,8 @@ class Pet:
                 self.on_answer(*item[1:])
             elif kind == "folders":
                 self.on_folders(item[1])
+            elif kind == "news":
+                self.on_news(*item[1:])
             elif kind == "hotkey":
                 self.on_hotkey()
 
@@ -2303,6 +2433,7 @@ class Pet:
         self.cfg["hide_on_fullscreen"] = self.var_fs.get()
         self.cfg["adaptive_color"] = self.var_color.get()
         self.cfg["daily_briefing"] = self.var_brief.get()
+        self.cfg["briefing_news"] = self.var_news.get()
         self.cfg["quiet"] = self.var_quiet.get()
         self.cfg["theme"] = self.var_theme.get()
         if self.var_auto.get() != (int(self.cfg["usage_check_minutes"]) > 0):
