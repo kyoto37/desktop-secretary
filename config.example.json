@@ -18,6 +18,7 @@
   "quiet": false,
   "hotkey": "ctrl+alt+shift+space",
   "disk_warn_gb": 30,
+  "disk_change_alerts": false,
   "shortcuts": [
     {
       "name": "다운로드",
