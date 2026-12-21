@@ -5,6 +5,7 @@
 - PC 정리·점검: 관리 프로그램 PCMaintenance.ps1을 실행하고, 만들어진 보고서를 읽어 알려 준다.
 - 전체화면 프로그램이 앞에 있으면 자동으로 숨는다.
 외부로 보내는 것은 없다."""
+import collections
 import ctypes
 import ctypes.wintypes as wt
 import datetime as dt
@@ -140,23 +141,72 @@ def cursor_pos():
     return p.x, p.y
 
 
+class LayeredSurface:
+    """창마다 그리기 버퍼(메모리 DC + DIB)를 한 번 만들어 두고 다시 쓴다.
+    1초에 수십 번 그리므로, 매번 만들었다 지우면 CPU와 Windows 핸들을 괜히 많이 쓴다. 크기가 바뀔 때만 새로 만든다."""
+
+    def __init__(self):
+        self._cache = {}                     # hwnd -> (w, h, mem, bmp, old, bits)
+
+    def update(self, hwnd, x, y, w, h, data, alpha=255):
+        n = w * h * 4
+        if w <= 0 or h <= 0 or len(data) < n:
+            return False
+        screen = u32.GetDC(None)
+        if not screen:
+            return False
+        try:
+            entry = self._cache.get(hwnd)
+            if entry is None or entry[0] != w or entry[1] != h:
+                if entry is not None:
+                    self._dispose(self._cache.pop(hwnd))
+                entry = self._create(screen, w, h)
+                if entry is None:                        # 버퍼를 못 만들면 이번 장면만 건너뛴다(그냥 쓰면 프로그램이 죽는다)
+                    return False
+                self._cache[hwnd] = entry
+            mem, bits = entry[2], entry[5]
+            ctypes.memmove(bits, data, n)
+            blend = BLENDFUNCTION(0, 0, int(alpha), 1)
+            ok = u32.UpdateLayeredWindow(hwnd, screen, ctypes.byref(wt.POINT(x, y)), ctypes.byref(wt.SIZE(w, h)), mem,
+                                         ctypes.byref(wt.POINT(0, 0)), 0, ctypes.byref(blend), 2)
+            return bool(ok)
+        finally:
+            u32.ReleaseDC(None, screen)
+
+    @staticmethod
+    def _create(screen, w, h):
+        mem = gdi32.CreateCompatibleDC(screen)
+        bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        bmp = gdi32.CreateDIBSection(screen, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0) if mem else None
+        if not mem or not bmp or not bits.value:
+            if bmp:
+                gdi32.DeleteObject(bmp)
+            if mem:
+                gdi32.DeleteDC(mem)
+            return None
+        old = gdi32.SelectObject(mem, bmp)
+        return (w, h, mem, bmp, old, bits)
+
+    @staticmethod
+    def _dispose(entry):
+        _, _, mem, bmp, old, _ = entry
+        gdi32.SelectObject(mem, old)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem)
+
+    def clear(self):
+        for entry in self._cache.values():
+            self._dispose(entry)
+        self._cache.clear()
+
+
+_SURFACES = LayeredSurface()
+
+
 def layered_update(hwnd, x, y, w, h, data, alpha=255):
     """창 전체를 반투명 가장자리까지 살려 그린다. 투명한 곳은 마우스도 그대로 통과한다."""
-    screen = u32.GetDC(None)
-    mem = gdi32.CreateCompatibleDC(screen)
-    bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
-    bits = ctypes.c_void_p()
-    bmp = gdi32.CreateDIBSection(screen, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
-    ctypes.memmove(bits, data, w * h * 4)
-    old = gdi32.SelectObject(mem, bmp)
-    blend = BLENDFUNCTION(0, 0, int(alpha), 1)
-    ok = u32.UpdateLayeredWindow(hwnd, screen, ctypes.byref(wt.POINT(x, y)), ctypes.byref(wt.SIZE(w, h)), mem,
-                                 ctypes.byref(wt.POINT(0, 0)), 0, ctypes.byref(blend), 2)
-    gdi32.SelectObject(mem, old)
-    gdi32.DeleteObject(bmp)
-    gdi32.DeleteDC(mem)
-    u32.ReleaseDC(None, screen)
-    return bool(ok)
+    return _SURFACES.update(hwnd, x, y, w, h, data, alpha)
 
 
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
@@ -293,6 +343,8 @@ class Bridge:
         self._ua_dir = None
         self._usage_lock = threading.Lock()
         self.claude_sid = None      # 이어 가는 클로드 대화
+        self._children = set()      # 지금 돌고 있는 클로드(비서를 끌 때 같이 끈다)
+        self._children_lock = threading.Lock()
 
     # --- 경로 ---
     def script(self):
@@ -367,13 +419,45 @@ class Bridge:
         found += glob.glob(os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe"))
         return max(found, key=os.path.getmtime) if found else None
 
+    def _run_claude_json(self, cmd, text, timeout):
+        """클로드 CLI를 창 없이 실행하고 JSON 답을 돌려준다. 시간이 넘으면 그 프로그램을 끄고 알기 쉬운 말로 알린다."""
+        cwd = os.path.join(HERE, "대화")
+        os.makedirs(cwd, exist_ok=True)
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                             creationflags=0x08000000)
+        with self._children_lock:
+            self._children.add(p)
+        try:
+            try:
+                out, err = p.communicate(text.encode("utf-8"), timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+                raise RuntimeError(f"클로드가 {timeout // 60}분 안에 답하지 못해 그만두었습니다. 잠시 뒤 다시 물어봐 주세요.")
+        finally:
+            with self._children_lock:
+                self._children.discard(p)
+        try:
+            return json.loads(out.decode("utf-8", "replace"))
+        except ValueError:
+            msg = (err or out).decode("utf-8", "replace").strip()
+            raise RuntimeError(msg[-300:] or f"응답이 없습니다. (종료 코드 {p.returncode})")
+
+    def stop_children(self):
+        """비서를 끌 때, 아직 답을 기다리던 클로드 프로그램이 뒤에 남지 않게 끈다."""
+        with self._children_lock:
+            procs = list(self._children)
+        for p in procs:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
     def ask_claude(self, question, persona):
         """질문을 보내고 답을 돌려준다. 같은 대화를 이어 가며, 클로드는 도구 없이 글로만 답한다."""
         exe = self.claude_exe()
         if not exe:
             raise RuntimeError("Claude Code 실행 파일을 찾지 못했습니다.")
-        cwd = os.path.join(HERE, "대화")
-        os.makedirs(cwd, exist_ok=True)
 
         def run(resume):
             cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
@@ -382,13 +466,7 @@ class Bridge:
                 cmd += ["--model", self.cfg["claude_model"]]
             if resume:
                 cmd += ["--resume", resume]
-            p = subprocess.run(cmd, input=question.encode("utf-8"), capture_output=True, timeout=300, cwd=cwd,
-                               creationflags=0x08000000)
-            try:
-                return json.loads(p.stdout.decode("utf-8", "replace"))
-            except ValueError:
-                err = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
-                raise RuntimeError(err[-300:] or f"응답이 없습니다. (종료 코드 {p.returncode})")
+            return self._run_claude_json(cmd, question, 300)
 
         j = run(self.claude_sid)
         if j.get("is_error") and self.claude_sid:       # 이어 가던 대화를 못 찾으면 새 대화로 한 번 더
@@ -405,8 +483,6 @@ class Bridge:
         exe = self.claude_exe()
         if not exe:
             raise RuntimeError("Claude Code 실행 파일을 찾지 못했습니다.")
-        cwd = os.path.join(HERE, "대화")
-        os.makedirs(cwd, exist_ok=True)
         when = f"{day.year}년 {day.month}월 {day.day}일({WEEKDAYS[day.weekday()]})"
         prompt = (
             f"한국 시간 기준 {when} 하루 동안 나온 소식 가운데 아래 주제에 맞는 것만 웹 검색으로 찾아 주세요.\n"
@@ -425,13 +501,7 @@ class Bridge:
         model = self.cfg.get("news_model") or self.cfg.get("claude_model")
         if model:
             cmd += ["--model", model]
-        p = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, timeout=600, cwd=cwd,
-                           creationflags=0x08000000)
-        try:
-            j = json.loads(p.stdout.decode("utf-8", "replace"))
-        except ValueError:
-            err = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
-            raise RuntimeError(err[-300:] or f"응답이 없습니다. (종료 코드 {p.returncode})")
+        j = self._run_claude_json(cmd, prompt, 600)
         if j.get("is_error"):
             raise RuntimeError(str(j.get("result") or "클로드가 답하지 못했습니다."))
         text = str(j.get("result") or "")
@@ -696,19 +766,18 @@ class Bubble:
 
 
 def close_log(panel, note=""):
-    """질문창·답 창이 닫힐 때 무엇이 닫았는지 적어 둔다(저절로 닫히는 문제를 찾기 위해). 200줄까지만 남긴다."""
+    """질문창·답 창이 닫힐 때 무엇이 닫았는지 적어 둔다(저절로 닫히는 문제를 찾기 위해). 커지면 최근 200줄만 남긴다."""
     try:
         import traceback
         who = " < ".join(f.name for f in reversed(traceback.extract_stack()[:-2][-4:]))
         path = os.path.join(HERE, "닫힘기록.txt")
-        try:
+        with open(path, "a", encoding="utf-8") as f:     # 평소에는 덧붙이기만 하고
+            f.write(f"{dt.datetime.now():%m-%d %H:%M:%S} {panel} {who} {note}\n")
+        if os.path.getsize(path) > 64 * 1024:             # 파일이 커졌을 때만 최근 200줄로 줄인다
             with open(path, encoding="utf-8") as f:
-                lines = f.readlines()[-199:]
-        except OSError:
-            lines = []
-        lines.append(f"{dt.datetime.now():%m-%d %H:%M:%S} {panel} {who} {note}\n")
-        with open(path, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+                lines = f.readlines()[-200:]
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(lines)
     except Exception:
         pass
 
@@ -750,7 +819,8 @@ class Pet:
 
         self.skin_name = self.cfg["character"] if self.cfg["character"] in SKINS else next(iter(SKINS))
         self.skin = SKINS[self.skin_name]
-        self._frames = {}
+        self._frames = collections.OrderedDict()
+        self._drives = None
 
         self.root = r = tk.Tk()
         r.title("데스크톱 비서")
@@ -938,9 +1008,11 @@ class Pet:
         if key != self._shown_key:
             data = self._frames.get(key)
             if data is None:
-                if len(self._frames) > 700:
-                    self._frames.clear()
+                if len(self._frames) >= 700:                  # 가득 차면 가장 오래 안 쓴 그림부터 버린다(통째로 비우면 잠깐 끊긴다)
+                    self._frames.popitem(last=False)
                 data = self._frames[key] = to_bgra(self.skin.draw(key[1], self.w, self.h))
+            else:
+                self._frames.move_to_end(key)
             layered_update(self.hwnd, pos[0], pos[1], self.w, self.h, data)
             self._shown_key = key
         elif moved:
@@ -1894,7 +1966,7 @@ class Pet:
         s = self.ui
         grid = tk.Frame(parent, bg=PANEL)
         bw, bh = int(190 * s), int(9 * s)
-        for i, d in enumerate(helpers.drives()):
+        for i, d in enumerate(self.drives()):
             used = 1 - d["free"] / d["total"] if d["total"] else 0
             free_pct = 100 * (1 - used)
             low = d["free"] < float(self.cfg["disk_warn_gb"]) * GIB or free_pct < 8
@@ -2059,12 +2131,19 @@ class Pet:
                     w.bind("<ButtonRelease-1>", lambda e, u=it["url"]: os.startfile(u))
 
     # ------------------------------------------------------------ 디스크·큰 폴더 지켜보기 (알리기만 하고 지우지 않는다)
+    def drives(self):
+        """드라이브 목록. 브리핑처럼 잇달아 부를 때 같은 걸 두 번 읽지 않게 몇 초 동안 기억해 둔다."""
+        now = time.monotonic()
+        if self._drives is None or now - self._drives[0] > 5:
+            self._drives = (now, helpers.drives())
+        return self._drives[1]
+
     def check_disk(self):
         today = dt.date.today().isoformat()
         rec_all = self.st.setdefault("disk", {})
         msgs = []
         changes = bool(self.cfg["disk_change_alerts"])   # 끄면 '줄었다'는 말은 하지 않고 기록만 한다
-        for d in helpers.drives():
+        for d in self.drives():
             L, free = d["letter"], d["free"]
             rec = rec_all.get(L)
             if not rec or rec.get("date") != today:
@@ -2509,6 +2588,8 @@ class Pet:
 
     def quit(self):
         self.save_pos()
+        self.bridge.stop_children()
+        _SURFACES.clear()
         try:
             ctypes.windll.winmm.timeEndPeriod(1)
         except Exception:

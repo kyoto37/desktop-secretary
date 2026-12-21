@@ -3,7 +3,7 @@
 
 Windows가 창이 나타날 때 알려 주는 신호(SetWinEventHook)를 받아, 콘솔 창이면
 그 창의 프로그램과 부모 프로그램들(누가 실행했는지)을 적는다. 비서와 상관없는 프로그램도 적힌다.
-Tk와 따로, 자기 스레드에서만 돈다(Tk를 건드리지 않는다). 최근 500줄만 남긴다.
+Tk와 따로, 자기 스레드에서만 돈다(Tk를 건드리지 않는다). 파일이 커지면 최근 500줄만 남긴다.
 
 비서 없이 따로 돌릴 수도 있다: pythonw flicker_log.py
 비서와 따로 켠 것이 함께 떠 있으면 먼저 켠 쪽만 적고, 그쪽이 꺼지면 다른 쪽이 이어받는다."""
@@ -152,14 +152,17 @@ class FlickerLog:
 
     def _write(self, line):
         with self._lock:
+            with open(self.path, "a", encoding="utf-8") as f:      # 평소에는 덧붙이기만 하고
+                f.write(line)
             try:
-                with open(self.path, encoding="utf-8") as f:
-                    lines = f.readlines()[-(MAX_LINES - 1):]
+                big = os.path.getsize(self.path) > MAX_LINES * 400
             except OSError:
-                lines = []
-            lines.extend(line.splitlines(keepends=True))
-            with open(self.path, "w", encoding="utf-8") as f:
-                f.writelines(lines)
+                big = False
+            if big:                                                 # 파일이 커졌을 때만 최근 MAX_LINES줄로 줄인다
+                with open(self.path, encoding="utf-8") as f:
+                    lines = f.readlines()[-MAX_LINES:]
+                with open(self.path, "w", encoding="utf-8") as f:
+                    f.writelines(lines)
 
 
 def start(path):

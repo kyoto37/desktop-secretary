@@ -269,8 +269,12 @@ class Skin:
              "core_c": tuple(round(v + (130 - v) * 0.5 * dim) for v in core)}
         self.draw(d, tf, f, c)
         # 반투명한 곳이 있으므로 투명도를 미리 곱한 뒤 줄이고, Windows가 받는 순서(BGRA)로 바꾼다
-        r, g, b, a = im.convert("RGBa").reduce(SS).split()
-        return Image.merge("RGBA", (b, g, r, a)).tobytes()
+        im = im.convert("RGBa").reduce(SS)
+        try:
+            return im.tobytes("raw", "BGRa")                  # 채널을 쪼갰다 합치지 않고 한 번에 바꾼다
+        except ValueError:                                    # 이 변환을 모르는 오래된 Pillow
+            r, g, b, a = im.split()
+            return Image.merge("RGBA", (b, g, r, a)).tobytes()
 
 
 SKINS = {
