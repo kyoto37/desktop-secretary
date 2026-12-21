@@ -1114,7 +1114,13 @@ class Pet:
                 except OSError:
                     pass
         # 이번 계산에 걸린 시간을 빼고 다음 차례를 잡아, 간격이 고르게 한다
-        self.root.after(max(1, self.TICK - int((time.monotonic() - now) * 1000)), self.tick)
+        end = time.monotonic()
+        if self.hidden:
+            # 전체화면으로 숨어 있을 때는 덜 자주 깬다. 전체화면 확인과 1초마다 하는 일(알림 등)의 차례는 지킨다.
+            delay = min(200, math.ceil((min(self.next_fs, self.next_second) - end) * 1000))
+        else:
+            delay = self.TICK - int((end - now) * 1000)
+        self.root.after(max(1, delay), self.tick)
 
     def step(self, now):
         st = self.state
@@ -1397,7 +1403,10 @@ class Pet:
         self.ask()
 
     def on_right(self, e):
-        m = tk.Menu(self.root, tearoff=0, font=self.small)
+        old = getattr(self, "_context_menu", None)          # 지난번 메뉴는 지우고 새로 만든다(쌓이지 않게)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        self._context_menu = m = tk.Menu(self.root, tearoff=0, font=self.small)
         m.add_command(label="물어보기", command=self.ask)
         m.add_command(label="오늘의 브리핑", command=self.show_briefing)
         sc = tk.Menu(m, tearoff=0, font=self.small)
@@ -1721,10 +1730,20 @@ class Pet:
         t = q.replace(" ", "").lower()
         asking_about = any(k in t for k in ("어떻게", "왜", "뭐야", "뭔가", "무엇", "방법", "언제", "차이"))
         # 메모
-        memo = None if asking_about else helpers.parse_memo(q)
+        # '메모 …'로 시작하거나 '… 메모해 줘'로 끝나면 '언제' 같은 말이 있어도 메모로 본다(클로드에게 보내지 않는다)
+        explicit_memo = bool(re.match(r"^메모(?:\s|[:：]|$)", q.strip()))
+        explicit_memo |= bool(re.search(r"(?:메모|적어|기억)\s*(?:해\s*둬|해\s*놔|해\s*줘요?|해\s*주세요|둬|놔|줘)\.?$", q.strip()))
+        memo = helpers.parse_memo(q) if explicit_memo or not asking_about else None
+        if explicit_memo and memo is None:
+            self.alert("메모할 내용을 알아듣지 못했습니다. 예) 메모 우유 사기", force=True)
+            return True
         if memo is not None:
             if memo:
-                helpers.add_memo(memo)
+                try:
+                    helpers.add_memo(memo)
+                except OSError:
+                    self.alert("메모를 저장하지 못했습니다. 메모.txt가 열려 있거나 권한이 없는지 확인해 주세요.", force=True)
+                    return True
                 self.bubble.hide()
                 self.say(f"메모해 두었습니다.\n“{memo if len(memo) <= 60 else memo[:58] + '…'}”", 4)
             else:
@@ -1794,10 +1813,10 @@ class Pet:
         b.show(True)
         if self.state in ("idle", "walk", "sleep", "alert"):
             self.set_state("work")
-        persona = self.persona()
 
         def work():
             try:
+                persona = self.persona()            # 보고서 읽기가 실패해도 '생각 중'에 갇히지 않게 여기서 한다(Tk는 안 건드림)
                 self.q.put(("answer", q, self.bridge.ask_claude(q, persona), None))
             except Exception as e:
                 self.q.put(("answer", q, None, e))
@@ -1828,7 +1847,7 @@ class Pet:
         for mark, act in (("[[사용량]]", self.show_usage), ("[[정리]]", self.ask_cleanup),
                           ("[[점검]]", lambda: self.start_maint(True)), ("[[보고서]]", self.open_latest),
                           ("[[브리핑]]", self.show_briefing)):
-            if mark in answer:              # 클로드가 "이건 비서가 할 일"이라고 알려 준 경우
+            if answer.strip() == mark:      # 클로드가 "이건 비서가 할 일"이라고 표시만 답한 경우(설명 속 표시는 실행 안 함)
                 b.hide()
                 act()
                 return
