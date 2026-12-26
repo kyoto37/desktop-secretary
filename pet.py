@@ -299,6 +299,7 @@ DEFAULTS = {
     "remind_after_days": 7,           # 마지막 점검 뒤 이 일수가 지나면 점검을 권한다(0이면 안 함)
     "claude_exe": "",                 # Claude Code 실행 파일. 비우면 알아서 찾는다
     "claude_model": "",               # 물어보기에 쓸 모델. 비우면 Claude Code의 기본 모델
+    "claude_fallback_model": "haiku", # 위 모델이 한도로 막혔을 때 한 번 더 물어볼 모델. 비우면 다시 묻지 않는다
     "font": "Pretendard",             # 글꼴. PC에 없으면 맑은 고딕을 쓴다
     "theme": "auto",                  # 말풍선 색: auto(Windows 설정을 따름), light, dark
     "daily_briefing": True,           # 하루에 한 번, 처음 켜질 때 브리핑 보여 주기
@@ -479,25 +480,42 @@ class Bridge:
             except OSError:
                 pass
 
+    @staticmethod
+    def limited(j):
+        """한도가 차서 받지 못한 답인지. 예: "You've hit your weekly limit · resets ..." """
+        if not j.get("is_error"):
+            return False
+        return j.get("api_error_status") == 429 or bool(
+            re.search(r"hit your .*limit|usage limit reached|spend limit", str(j.get("result") or ""), re.I))
+
     def ask_claude(self, question, persona):
         """질문을 보내고 답을 돌려준다. 같은 대화를 이어 가며, 클로드는 도구 없이 글로만 답한다."""
         exe = self.claude_exe()
         if not exe:
             raise RuntimeError("Claude Code 실행 파일을 찾지 못했습니다.")
 
-        def run(resume):
+        def run(resume, model):
             cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
                    "--append-system-prompt", persona]
-            if self.cfg.get("claude_model"):
-                cmd += ["--model", self.cfg["claude_model"]]
+            if model:
+                cmd += ["--model", model]
             if resume:
                 cmd += ["--resume", resume]
             return self._run_claude_json(cmd, question, 300)
 
-        j = run(self.claude_sid)
-        if j.get("is_error") and self.claude_sid:       # 이어 가던 대화를 못 찾으면 새 대화로 한 번 더
-            self.claude_sid = None
-            j = run(None)
+        def ask(model):
+            j = run(self.claude_sid, model)
+            if j.get("is_error") and self.claude_sid and not self.limited(j):   # 이어 가던 대화를 못 찾으면 새 대화로 한 번 더
+                self.claude_sid = None
+                j = run(None, model)
+            return j
+
+        model, spare = self.cfg.get("claude_model"), self.cfg.get("claude_fallback_model")
+        j = ask(model)
+        if self.limited(j) and spare and spare != model:        # 이 모델만 한도가 찼을 수 있으니 다른 모델로 한 번 더
+            j2 = ask(spare)
+            if not j2.get("is_error"):
+                j = j2
         if j.get("is_error"):
             raise RuntimeError(str(j.get("result") or "클로드가 답하지 못했습니다."))
         self.claude_sid = j.get("session_id")

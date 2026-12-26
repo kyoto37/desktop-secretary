@@ -9,7 +9,7 @@
   "usage_warn_percent": 80,
   "remind_after_days": 7,
   "claude_exe": "",
-  "claude_model": "",
+  "claude_model": "sonnet",
   "font": "Pretendard",
   "theme": "auto",
   "daily_briefing": true,

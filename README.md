@@ -186,6 +186,7 @@
 | `watch_folders` | (자동) | 크기를 지켜볼 폴더 목록. 항목마다 `name`, `path` |
 | `claude_exe` | (빈 값) | Claude Code 실행 파일 위치. 비우면 알아서 찾음 |
 | `claude_model` | (빈 값) | 물어보기에 쓸 모델. 비우면 기본 모델 |
+| `claude_fallback_model` | "haiku" | `claude_model`이 한도로 막혔을 때 한 번 더 물어볼 모델. 비우면 다시 묻지 않음. 구독 전체 한도가 찼으면 이것도 막힘 |
 | `report_dir` | (빈 값) | 보고서 폴더. 비우면 `문서\PC관리 보고서` |
 
 ## 파일
