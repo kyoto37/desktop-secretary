@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """바탕화면 비서. 작업 표시줄 위를 돌아다니고, 누르면 질문창이 나온다.
-- 모양은 두 가지: 추상형 '숨결'(skin_sumgyeol.py, 기본)과 도토리 캐릭터 '도토'(sprite.py).
+- 모양은 skin_puppet.py의 해파리(기본)와 떠다니는 망토. skin_variants.py에 더한 모양도 메뉴에 나온다.
 - AI 사용량: 사용량 위젯 폴더의 usage_app.py 함수를 그대로 불러 읽는다(위젯 폴더에는 쓰지 않는다).
 - PC 정리·점검: 관리 프로그램 PCMaintenance.ps1을 실행하고, 만들어진 보고서를 읽어 알려 준다.
 - 전체화면 프로그램이 앞에 있으면 자동으로 숨는다.
 외부로 보내는 것은 없다."""
+import collections
 import ctypes
 import ctypes.wintypes as wt
 import datetime as dt
@@ -29,14 +30,18 @@ from PIL import Image, ImageChops, ImageTk
 
 import art
 import helpers
-import skin_flow
-import skin_sumgyeol
 import skin_variants
-import sprite
+import selfupdate
+import update_ui
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "config.json")
-SKINS = {"flow": skin_flow, **skin_variants.SKINS, "sumgyeol": skin_sumgyeol, "doto": sprite}      # 캐릭터 모양. 첫 번째가 기본
+try:                                                     # 그림을 휘어 움직이는 캐릭터
+    from skin_puppet import SKINS as PUPPETS
+except Exception:                                        # numpy나 cv2가 없으면 숨결 계열로 켜진다
+    PUPPETS = {}
+RETIRED = {"slime", "scifi", "swarm", "gpt_ratchet", "gpt_tideling", "gem_astrolabe", "gem_slime", "optic_jelly"}   # 메뉴에서 뺀 모양
+SKINS = {**PUPPETS, **{k: v for k, v in skin_variants.SKINS.items() if not PUPPETS or k not in RETIRED}}      # 캐릭터 모양. 첫 번째가 기본
 LAUNCHER = "비서 켜기.pyw"
 
 # ---------------------------------------------------------------- Windows 도구
@@ -63,6 +68,20 @@ u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
 u32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
 u32.GetParent.argtypes = [wt.HWND]
 u32.GetParent.restype = wt.HWND
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
+def user_idle():
+    """키보드와 마우스를 마지막으로 쓴 뒤 지난 초. 무엇을 눌렀는지는 알 수 없고 시각만 읽는다."""
+    li = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not u32.GetLastInputInfo(ctypes.byref(li)):
+        return 0.0
+    return ((k32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0
+
+
+u32.GetLastInputInfo.argtypes = [ctypes.POINTER(LASTINPUTINFO)]
+k32.GetTickCount.restype = wt.DWORD
 k32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
 k32.CreateMutexW.restype = wt.HANDLE
 
@@ -140,23 +159,72 @@ def cursor_pos():
     return p.x, p.y
 
 
+class LayeredSurface:
+    """창마다 그리기 버퍼(메모리 DC + DIB)를 한 번 만들어 두고 다시 쓴다.
+    1초에 수십 번 그리므로, 매번 만들었다 지우면 CPU와 Windows 핸들을 괜히 많이 쓴다. 크기가 바뀔 때만 새로 만든다."""
+
+    def __init__(self):
+        self._cache = {}                     # hwnd -> (w, h, mem, bmp, old, bits)
+
+    def update(self, hwnd, x, y, w, h, data, alpha=255):
+        n = w * h * 4
+        if w <= 0 or h <= 0 or len(data) < n:
+            return False
+        screen = u32.GetDC(None)
+        if not screen:
+            return False
+        try:
+            entry = self._cache.get(hwnd)
+            if entry is None or entry[0] != w or entry[1] != h:
+                if entry is not None:
+                    self._dispose(self._cache.pop(hwnd))
+                entry = self._create(screen, w, h)
+                if entry is None:                        # 버퍼를 못 만들면 이번 장면만 건너뛴다(그냥 쓰면 프로그램이 죽는다)
+                    return False
+                self._cache[hwnd] = entry
+            mem, bits = entry[2], entry[5]
+            ctypes.memmove(bits, data, n)
+            blend = BLENDFUNCTION(0, 0, int(alpha), 1)
+            ok = u32.UpdateLayeredWindow(hwnd, screen, ctypes.byref(wt.POINT(x, y)), ctypes.byref(wt.SIZE(w, h)), mem,
+                                         ctypes.byref(wt.POINT(0, 0)), 0, ctypes.byref(blend), 2)
+            return bool(ok)
+        finally:
+            u32.ReleaseDC(None, screen)
+
+    @staticmethod
+    def _create(screen, w, h):
+        mem = gdi32.CreateCompatibleDC(screen)
+        bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        bmp = gdi32.CreateDIBSection(screen, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0) if mem else None
+        if not mem or not bmp or not bits.value:
+            if bmp:
+                gdi32.DeleteObject(bmp)
+            if mem:
+                gdi32.DeleteDC(mem)
+            return None
+        old = gdi32.SelectObject(mem, bmp)
+        return (w, h, mem, bmp, old, bits)
+
+    @staticmethod
+    def _dispose(entry):
+        _, _, mem, bmp, old, _ = entry
+        gdi32.SelectObject(mem, old)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem)
+
+    def clear(self):
+        for entry in self._cache.values():
+            self._dispose(entry)
+        self._cache.clear()
+
+
+_SURFACES = LayeredSurface()
+
+
 def layered_update(hwnd, x, y, w, h, data, alpha=255):
     """창 전체를 반투명 가장자리까지 살려 그린다. 투명한 곳은 마우스도 그대로 통과한다."""
-    screen = u32.GetDC(None)
-    mem = gdi32.CreateCompatibleDC(screen)
-    bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
-    bits = ctypes.c_void_p()
-    bmp = gdi32.CreateDIBSection(screen, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
-    ctypes.memmove(bits, data, w * h * 4)
-    old = gdi32.SelectObject(mem, bmp)
-    blend = BLENDFUNCTION(0, 0, int(alpha), 1)
-    ok = u32.UpdateLayeredWindow(hwnd, screen, ctypes.byref(wt.POINT(x, y)), ctypes.byref(wt.SIZE(w, h)), mem,
-                                 ctypes.byref(wt.POINT(0, 0)), 0, ctypes.byref(blend), 2)
-    gdi32.SelectObject(mem, old)
-    gdi32.DeleteObject(bmp)
-    gdi32.DeleteDC(mem)
-    u32.ReleaseDC(None, screen)
-    return bool(ok)
+    return _SURFACES.update(hwnd, x, y, w, h, data, alpha)
 
 
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
@@ -218,7 +286,7 @@ def pythonw():
 
 # ---------------------------------------------------------------- 설정
 DEFAULTS = {
-    "character": "flow",              # 캐릭터 모양: flow(흐르는 숨결), sumgyeol(처음의 고정된 숨결), doto(도토)
+    "character": "jelly",             # 캐릭터 모양: jelly(해파리), cloak(떠다니는 망토)
     "adaptive_color": True,           # 숨결의 색을 주변 화면에 맞춰 바꾸기
     "maintenance_dir": "",            # PCMaintenance.ps1이 있는 폴더
     "widget_dir": os.path.join(os.path.expanduser("~"), "사용량보기"),   # usage_app.py가 있는 폴더
@@ -238,9 +306,13 @@ DEFAULTS = {
     "hotkey": "ctrl+alt+shift+space", # 질문창을 여는 단축키. 비우면 쓰지 않음
     "disk_warn_gb": 30,               # 드라이브의 남은 공간이 이 값(GB)보다 적으면 알림
     "disk_change_alerts": False,      # 드라이브 남은 공간이 크게 줄거나 지켜보는 폴더가 커지면 알리기(기본 끔)
+    "update_picker": True,            # PC 점검이 끝나면 업데이트를 골라 설치하는 창 띄우기
+    "self_update": True,              # 비서의 새 버전이 나오면 스스로 받아 바꾸기
     "inline_ime": True,               # 한글 조합 중인 글자를 입력칸 안에 보여 주기(끄면 Windows 기본 조합 창)
     "walk_area": 0.25,                # 혼자 돌아다니는 범위: 화면 오른쪽 끝에서 화면 너비의 이 비율까지(1이면 화면 전체)
     "flicker_log": True,              # 터미널 창이 잠깐 떴다 사라질 때 무엇이 띄웠는지 깜빡임기록.txt에 남기기
+    "sleep_after_minutes": 5,         # 키보드와 마우스를 이만큼 안 쓰면 잔다(0이면 안 잠)
+    "walk_chance": 0.15,              # 8~20초 쉴 때마다 이 확률로 돌아다닌다
     "ask_idle_seconds": 10,           # 질문창을 연 뒤 이 초 동안 아무것도 누르지 않으면 닫는다(0이면 안 닫음)
     "briefing_news": True,            # 브리핑에 '어제의 소식'(아래 주제) 넣기. 클로드가 웹에서 찾아 정리한다
     "news_topics": [                  # 어제 소식으로 챙길 주제(한 줄에 하나, 자유롭게 고쳐 쓰기)
@@ -293,10 +365,12 @@ class Bridge:
         self._ua_dir = None
         self._usage_lock = threading.Lock()
         self.claude_sid = None      # 이어 가는 클로드 대화
+        self._children = set()      # 지금 돌고 있는 클로드(비서를 끌 때 같이 끈다)
+        self._children_lock = threading.Lock()
 
     # --- 경로 ---
     def script(self):
-        return os.path.join(self.cfg["maintenance_dir"] or "?", "PCMaintenance.ps1")
+        return os.path.join(self.cfg["maintenance_dir"] or HERE, "PCMaintenance.ps1")
 
     def report_dir(self):
         return self.cfg["report_dir"] or os.path.join(documents_dir(), "PC관리 보고서")
@@ -361,19 +435,55 @@ class Bridge:
         """Claude Code 실행 파일. 설정에 적힌 것 → PATH의 claude → Claude 앱에 들어 있는 것(가장 새 버전) 순으로 찾는다."""
         import shutil
         c = self.cfg.get("claude_exe") or shutil.which("claude")
-        if c and os.path.isfile(c):
+        if c and "windowsapps" not in c.lower() and os.path.isfile(c):      # WindowsApps의 Claude.exe는 Claude 앱이지 Claude Code가 아니다
             return c
         found = glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "*", "claude-code", "*", "*", "claude.exe"))
         found += glob.glob(os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe"))
+        local, roam = os.environ.get("LOCALAPPDATA", ""), os.environ.get("APPDATA", "")
+        for base in (os.path.join(roam, "Claude"), os.path.join(local, "Claude"),      # Claude 앱 설치 방식에 따라 자리가 다르다
+                     os.path.join(local, "Packages", "Claude_*", "LocalCache", "Roaming", "Claude")):
+            found += glob.glob(os.path.join(base, "claude-code", "**", "claude.exe"), recursive=True)
         return max(found, key=os.path.getmtime) if found else None
+
+    def _run_claude_json(self, cmd, text, timeout):
+        """클로드 CLI를 창 없이 실행하고 JSON 답을 돌려준다. 시간이 넘으면 그 프로그램을 끄고 알기 쉬운 말로 알린다."""
+        cwd = os.path.join(HERE, "대화")
+        os.makedirs(cwd, exist_ok=True)
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
+                             creationflags=0x08000000)
+        with self._children_lock:
+            self._children.add(p)
+        try:
+            try:
+                out, err = p.communicate(text.encode("utf-8"), timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+                raise RuntimeError(f"클로드가 {timeout // 60}분 안에 답하지 못해 그만두었습니다. 잠시 뒤 다시 물어봐 주세요.")
+        finally:
+            with self._children_lock:
+                self._children.discard(p)
+        try:
+            return json.loads(out.decode("utf-8", "replace"))
+        except ValueError:
+            msg = (err or out).decode("utf-8", "replace").strip()
+            raise RuntimeError(msg[-300:] or f"응답이 없습니다. (종료 코드 {p.returncode})")
+
+    def stop_children(self):
+        """비서를 끌 때, 아직 답을 기다리던 클로드 프로그램이 뒤에 남지 않게 끈다."""
+        with self._children_lock:
+            procs = list(self._children)
+        for p in procs:
+            try:
+                p.kill()
+            except OSError:
+                pass
 
     def ask_claude(self, question, persona):
         """질문을 보내고 답을 돌려준다. 같은 대화를 이어 가며, 클로드는 도구 없이 글로만 답한다."""
         exe = self.claude_exe()
         if not exe:
             raise RuntimeError("Claude Code 실행 파일을 찾지 못했습니다.")
-        cwd = os.path.join(HERE, "대화")
-        os.makedirs(cwd, exist_ok=True)
 
         def run(resume):
             cmd = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
@@ -382,13 +492,7 @@ class Bridge:
                 cmd += ["--model", self.cfg["claude_model"]]
             if resume:
                 cmd += ["--resume", resume]
-            p = subprocess.run(cmd, input=question.encode("utf-8"), capture_output=True, timeout=300, cwd=cwd,
-                               creationflags=0x08000000)
-            try:
-                return json.loads(p.stdout.decode("utf-8", "replace"))
-            except ValueError:
-                err = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
-                raise RuntimeError(err[-300:] or f"응답이 없습니다. (종료 코드 {p.returncode})")
+            return self._run_claude_json(cmd, question, 300)
 
         j = run(self.claude_sid)
         if j.get("is_error") and self.claude_sid:       # 이어 가던 대화를 못 찾으면 새 대화로 한 번 더
@@ -405,8 +509,6 @@ class Bridge:
         exe = self.claude_exe()
         if not exe:
             raise RuntimeError("Claude Code 실행 파일을 찾지 못했습니다.")
-        cwd = os.path.join(HERE, "대화")
-        os.makedirs(cwd, exist_ok=True)
         when = f"{day.year}년 {day.month}월 {day.day}일({WEEKDAYS[day.weekday()]})"
         prompt = (
             f"한국 시간 기준 {when} 하루 동안 나온 소식 가운데 아래 주제에 맞는 것만 웹 검색으로 찾아 주세요.\n"
@@ -425,13 +527,7 @@ class Bridge:
         model = self.cfg.get("news_model") or self.cfg.get("claude_model")
         if model:
             cmd += ["--model", model]
-        p = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, timeout=600, cwd=cwd,
-                           creationflags=0x08000000)
-        try:
-            j = json.loads(p.stdout.decode("utf-8", "replace"))
-        except ValueError:
-            err = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
-            raise RuntimeError(err[-300:] or f"응답이 없습니다. (종료 코드 {p.returncode})")
+        j = self._run_claude_json(cmd, prompt, 600)
         if j.get("is_error"):
             raise RuntimeError(str(j.get("result") or "클로드가 답하지 못했습니다."))
         text = str(j.get("result") or "")
@@ -696,19 +792,18 @@ class Bubble:
 
 
 def close_log(panel, note=""):
-    """질문창·답 창이 닫힐 때 무엇이 닫았는지 적어 둔다(저절로 닫히는 문제를 찾기 위해). 200줄까지만 남긴다."""
+    """질문창·답 창이 닫힐 때 무엇이 닫았는지 적어 둔다(저절로 닫히는 문제를 찾기 위해). 커지면 최근 200줄만 남긴다."""
     try:
         import traceback
         who = " < ".join(f.name for f in reversed(traceback.extract_stack()[:-2][-4:]))
         path = os.path.join(HERE, "닫힘기록.txt")
-        try:
+        with open(path, "a", encoding="utf-8") as f:     # 평소에는 덧붙이기만 하고
+            f.write(f"{dt.datetime.now():%m-%d %H:%M:%S} {panel} {who} {note}\n")
+        if os.path.getsize(path) > 64 * 1024:             # 파일이 커졌을 때만 최근 200줄로 줄인다
             with open(path, encoding="utf-8") as f:
-                lines = f.readlines()[-199:]
-        except OSError:
-            lines = []
-        lines.append(f"{dt.datetime.now():%m-%d %H:%M:%S} {panel} {who} {note}\n")
-        with open(path, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+                lines = f.readlines()[-200:]
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(lines)
     except Exception:
         pass
 
@@ -746,11 +841,12 @@ class Pet:
             dpi = 96
         self.ui = dpi / 96
         self.px = max(2, round(int(self.cfg["scale"]) * self.ui))
-        self.w, self.h = sprite.W * self.px, sprite.H * self.px
+        self.w, self.h = 40 * self.px, 46 * self.px
 
         self.skin_name = self.cfg["character"] if self.cfg["character"] in SKINS else next(iter(SKINS))
         self.skin = SKINS[self.skin_name]
-        self._frames = {}
+        self._frames = collections.OrderedDict()
+        self._drives = None
 
         self.root = r = tk.Tk()
         r.title("데스크톱 비서")
@@ -828,6 +924,10 @@ class Pet:
         self.next_second = now + 1
         self.next_disk = now + 60
         self.next_folders = now + 90
+        self.next_self = now + 120     # 비서 새 버전 확인
+        self.self_busy = False
+        self.self_ready = None         # 받아 둔 새 버전. 쉬는 틈에 바꾼다
+        self.self_now = False          # 직접 확인을 시키셨으면 틈을 기다리지 않는다
         self.reminded_on = None
         self.folders_busy = False
         self.news_busy = False
@@ -858,6 +958,8 @@ class Pet:
         self.var_quiet = tk.BooleanVar(value=bool(self.cfg["quiet"]))
         self.var_brief = tk.BooleanVar(value=bool(self.cfg["daily_briefing"]))
         self.var_news = tk.BooleanVar(value=bool(self.cfg["briefing_news"]))
+        self.var_updates = tk.BooleanVar(value=bool(self.cfg["update_picker"]))
+        self.var_selfup = tk.BooleanVar(value=bool(self.cfg["self_update"]))
         self.var_diskchg = tk.BooleanVar(value=bool(self.cfg["disk_change_alerts"]))
         self.var_theme = tk.StringVar(value=self.cfg["theme"] if self.cfg["theme"] in THEMES else "auto")
         self.pal_target = None
@@ -869,6 +971,11 @@ class Pet:
                 flicker_log.start(os.path.join(HERE, "깜빡임기록.txt"))
             except Exception:
                 pass
+
+        done = selfupdate.take_result()
+        if done:
+            r.after(8000, lambda: self.notify(f"비서를 새 버전({done.get('version')})으로 바꿨습니다." if done.get("ok") else
+                                              f"새 버전({done.get('version')})에 문제가 있어 앞 버전으로 되돌렸습니다.\n{done.get('msg', '')}"))
 
         self.hot_tid = None
         if self.cfg["hotkey"]:
@@ -891,7 +998,7 @@ class Pet:
     def pose(self):
         if self.state == "idle" and self.hover and getattr(self.skin, "HOVER", False):
             return "hover"
-        return {"fall": "drag", "hop": "happy"}.get(self.state, self.state)
+        return {"fall": "drag", "hop": "happy", "cheer": "happy"}.get(self.state, self.state)
 
     def look(self):
         """핵이 마우스를 바라보는 방향. 그림을 너무 많이 만들지 않게 몇 단계로만 나눈다."""
@@ -938,9 +1045,11 @@ class Pet:
         if key != self._shown_key:
             data = self._frames.get(key)
             if data is None:
-                if len(self._frames) > 700:
-                    self._frames.clear()
+                if len(self._frames) >= 700:                  # 가득 차면 가장 오래 안 쓴 그림부터 버린다(통째로 비우면 잠깐 끊긴다)
+                    self._frames.popitem(last=False)
                 data = self._frames[key] = to_bgra(self.skin.draw(key[1], self.w, self.h))
+            else:
+                self._frames.move_to_end(key)
             layered_update(self.hwnd, pos[0], pos[1], self.w, self.h, data)
             self._shown_key = key
         elif moved:
@@ -1008,7 +1117,11 @@ class Pet:
 
     def set_state(self, state, secs=0.0):
         if state == "hop":                         # 뛰기 전에 먼저 움츠린다
-            if self.state == "hop":
+            if self.state in ("hop", "cheer"):
+                return
+            if getattr(self.skin, "HAPPY", 0):     # 떠다니는 캐릭터는 창이 뛰는 대신 제 동작으로 기뻐한다
+                self.state, self.t0 = "cheer", time.monotonic()
+                self.until = self.t0 + self.skin.HAPPY
                 return
             self.hop_phase = "crouch"
             self.impact(0.55)
@@ -1042,7 +1155,13 @@ class Pet:
                 except OSError:
                     pass
         # 이번 계산에 걸린 시간을 빼고 다음 차례를 잡아, 간격이 고르게 한다
-        self.root.after(max(1, self.TICK - int((time.monotonic() - now) * 1000)), self.tick)
+        end = time.monotonic()
+        if self.hidden:
+            # 전체화면으로 숨어 있을 때는 덜 자주 깬다. 전체화면 확인과 1초마다 하는 일(알림 등)의 차례는 지킨다.
+            delay = min(200, math.ceil((min(self.next_fs, self.next_second) - end) * 1000))
+        else:
+            delay = self.TICK - int((end - now) * 1000)
+        self.root.after(max(1, delay), self.tick)
 
     def step(self, now):
         st = self.state
@@ -1114,7 +1233,7 @@ class Pet:
             if abs(d) < 1.0 and abs(self.vx) < 12 * self.px or (step and abs(step) >= abs(d) and step * d > 0):
                 self.move_x(d, rpx, rolls)
                 self.vx = 0.0
-                self.set_state("idle", random.uniform(2, 6))
+                self.set_state("idle", random.uniform(8, 20))
             else:
                 self.move_x(step, rpx, rolls)
             return
@@ -1129,11 +1248,16 @@ class Pet:
             if abs(d) < 0.4:
                 self.roll = 0.0
         if st == "idle":
-            if now >= self.until and not self.bubble.wanted and self.job is None and not self.hover:
+            if self.sleepy() and not self.bubble.wanted and self.job is None and not self.asking:
+                self.set_state("sleep")
+            elif now >= self.until and not self.bubble.wanted and self.job is None and not self.hover:
                 self.choose_next()
-        elif st == "sleep":
+        elif st == "sleep":                         # 키보드나 마우스를 다시 쓰면 깬다
+            if not self.sleepy():
+                self.set_state("idle", random.uniform(8, 20))
+        elif st == "cheer":
             if now >= self.until:
-                self.set_state("idle", 2)
+                self.set_state("work" if self.job is not None or self.asking else "idle", 2)
         elif st == "alert":
             if now >= self.until:
                 self.set_state("work" if self.job is not None else "idle", 3)
@@ -1167,9 +1291,19 @@ class Pet:
         lo = max(wl, wr - (wr - wl) * frac)
         return min(lo, hi), hi
 
+    def sleepy(self):
+        try:
+            m = float(self.cfg.get("sleep_after_minutes", 5) or 0)
+        except (TypeError, ValueError):
+            m = 5.0
+        return m > 0 and user_idle() >= m * 60
+
     def choose_next(self):
-        roll = random.random()
-        if self.cfg["walk"] and roll < 0.6:
+        try:
+            chance = float(self.cfg.get("walk_chance", 0.15))
+        except (TypeError, ValueError):
+            chance = 0.15
+        if self.cfg["walk"] and random.random() < chance:
             lo, hi = self.walk_range()
             self.target = float(min(max(self.x + random.uniform(-1, 1) * 500 * self.ui, lo), hi))
             if getattr(self.skin, "ROLLS", False):   # 도착했을 때 똑바로 서 있도록, 바퀴 수가 딱 떨어지는 곳으로 간다
@@ -1184,10 +1318,7 @@ class Pet:
                 self.left = self.target < self.x
                 self.set_state("walk")
                 return
-        if roll > 0.9:
-            self.set_state("sleep", random.uniform(12, 30))
-        else:
-            self.set_state("idle", random.uniform(2, 6))
+        self.set_state("idle", random.uniform(8, 20))
 
     # ------------------------------------------------------------ 전체화면일 때 숨기
     def check_fullscreen(self, now):
@@ -1325,7 +1456,10 @@ class Pet:
         self.ask()
 
     def on_right(self, e):
-        m = tk.Menu(self.root, tearoff=0, font=self.small)
+        old = getattr(self, "_context_menu", None)          # 지난번 메뉴는 지우고 새로 만든다(쌓이지 않게)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        self._context_menu = m = tk.Menu(self.root, tearoff=0, font=self.small)
         m.add_command(label="물어보기", command=self.ask)
         m.add_command(label="오늘의 브리핑", command=self.show_briefing)
         sc = tk.Menu(m, tearoff=0, font=self.small)
@@ -1343,6 +1477,7 @@ class Pet:
         m.add_command(label="AI 사용량 보기", command=self.show_usage)
         m.add_command(label="PC 점검만 하기 (아무것도 지우지 않음)", command=lambda: self.start_maint(True))
         m.add_command(label="PC 정리·점검 실행…", command=self.ask_cleanup)
+        m.add_command(label="업데이트 골라서 설치…", command=self.pick_updates)
         m.add_command(label="최근 보고서 열기", command=self.open_latest)
         m.add_separator()
         m.add_checkbutton(label="방해 금지 (알림 모아 두기)", variable=self.var_quiet, command=self.apply_toggles)
@@ -1352,6 +1487,9 @@ class Pet:
         s.add_checkbutton(label="하루 한 번 브리핑 보여 주기", variable=self.var_brief, command=self.apply_toggles)
         s.add_checkbutton(label="브리핑에 어제의 소식 넣기", variable=self.var_news, command=self.apply_toggles)
         s.add_checkbutton(label="AI 사용량이 높으면 알려 주기", variable=self.var_auto, command=self.apply_toggles)
+        s.add_checkbutton(label="PC 점검 뒤 업데이트 고르는 창 띄우기", variable=self.var_updates, command=self.apply_toggles)
+        s.add_checkbutton(label="비서 새 버전 자동으로 받기", variable=self.var_selfup, command=self.apply_toggles)
+        s.add_command(label="비서 새 버전 확인", command=lambda: self.check_self(True))
         s.add_checkbutton(label="디스크 용량이 줄면 알려 주기", variable=self.var_diskchg, command=self.apply_toggles)
         s.add_checkbutton(label="Windows 시작할 때 자동 실행", variable=self.var_startup, command=self.toggle_startup)
         s.add_separator()
@@ -1359,7 +1497,8 @@ class Pet:
         for name, skin in SKINS.items():
             look.add_radiobutton(label=skin.LABEL, value=name, variable=self.var_skin, command=self.set_skin)
         s.add_cascade(label="캐릭터 모양", menu=look)
-        s.add_checkbutton(label="화면에 맞춰 색 바꾸기 (숨결)", variable=self.var_color, command=self.apply_toggles)
+        if hasattr(self.skin, "palette_for"):      # 색이 바뀌는 모양일 때만 보여 준다
+            s.add_checkbutton(label="화면에 맞춰 색 바꾸기", variable=self.var_color, command=self.apply_toggles)
         th = tk.Menu(s, tearoff=0, font=self.small)
         for label, value in (("Windows 설정 따르기", "auto"), ("밝게", "light"), ("어둡게", "dark")):
             th.add_radiobutton(label=label, value=value, variable=self.var_theme, command=self.apply_toggles)
@@ -1504,7 +1643,8 @@ class Pet:
              "다만 사용자가 다음 일을 해 달라고 하면, 설명하지 말고 해당 표시 하나만 그대로 답하세요(비서 프로그램이 대신 실행합니다): "
              "AI 사용량을 보여 달라 → [[사용량]] / PC를 점검해 달라(아무것도 지우지 않음) → [[점검]] / "
              "임시 파일 정리까지 해 달라 → [[정리]] / 최근 점검 보고서를 열어 달라 → [[보고서]] / "
-             "오늘의 브리핑이나 디스크 남은 공간을 보여 달라 → [[브리핑]]. "
+             "오늘의 브리핑이나 디스크 남은 공간을 보여 달라 → [[브리핑]] / "
+             "Windows나 드라이버를 업데이트해 달라 → [[업데이트]]. "
              "이 일들에 대해 묻기만 하는 질문에는 표시를 쓰지 말고 평소처럼 답하세요. "
              f"지금은 {dt.datetime.now():%Y-%m-%d %H:%M}입니다.")
         last = self.bridge.latest_report()
@@ -1649,10 +1789,20 @@ class Pet:
         t = q.replace(" ", "").lower()
         asking_about = any(k in t for k in ("어떻게", "왜", "뭐야", "뭔가", "무엇", "방법", "언제", "차이"))
         # 메모
-        memo = None if asking_about else helpers.parse_memo(q)
+        # '메모 …'로 시작하거나 '… 메모해 줘'로 끝나면 '언제' 같은 말이 있어도 메모로 본다(클로드에게 보내지 않는다)
+        explicit_memo = bool(re.match(r"^메모(?:\s|[:：]|$)", q.strip()))
+        explicit_memo |= bool(re.search(r"(?:메모|적어|기억)\s*(?:해\s*둬|해\s*놔|해\s*줘요?|해\s*주세요|둬|놔|줘)\.?$", q.strip()))
+        memo = helpers.parse_memo(q) if explicit_memo or not asking_about else None
+        if explicit_memo and memo is None:
+            self.alert("메모할 내용을 알아듣지 못했습니다. 예) 메모 우유 사기", force=True)
+            return True
         if memo is not None:
             if memo:
-                helpers.add_memo(memo)
+                try:
+                    helpers.add_memo(memo)
+                except OSError:
+                    self.alert("메모를 저장하지 못했습니다. 메모.txt가 열려 있거나 권한이 없는지 확인해 주세요.", force=True)
+                    return True
                 self.bubble.hide()
                 self.say(f"메모해 두었습니다.\n“{memo if len(memo) <= 60 else memo[:58] + '…'}”", 4)
             else:
@@ -1673,6 +1823,16 @@ class Pet:
         if "방해금지" in t or "조용히" in t:
             self.var_quiet.set(not any(k in t for k in ("꺼", "해제", "그만", "풀어")))
             self.apply_toggles()
+            return True
+        # 비서 자신의 새 버전
+        if not asking_about and ("새버전" in t or ("업데이트" in t and any(k in t for k in ("비서", "ai", "너", "자신")))):
+            self.check_self(True)
+            return True
+        # 드라이버·Windows 업데이트
+        drv, win = "드라이버" in t, any(k in t for k in ("윈도우", "윈도", "windows"))
+        if not asking_about and (((drv or win) and "업데이트" in t) or t.startswith("업데이트") or
+                                 (drv and any(k in t for k in ("설치", "최신", "찾아", "확인", "점검", "올려")))):
+            self.pick_updates("Driver" if drv and not win else "Windows" if win and not drv else "All")
             return True
         # 바로가기
         if t in ("바로가기", "바로가기보여줘", "바로가기목록"):
@@ -1699,7 +1859,7 @@ class Pet:
             if clean:
                 self.ask_cleanup()          # 지우는 일은 한 번 더 여쭌 뒤에 한다
             else:
-                self.start_maint(True)
+                self.start_maint(True, False if "점검만" in t else None)      # "점검만 해 줘"면 업데이트 창은 띄우지 않는다
             return True
         return False
 
@@ -1722,10 +1882,10 @@ class Pet:
         b.show(True)
         if self.state in ("idle", "walk", "sleep", "alert"):
             self.set_state("work")
-        persona = self.persona()
 
         def work():
             try:
+                persona = self.persona()            # 보고서 읽기가 실패해도 '생각 중'에 갇히지 않게 여기서 한다(Tk는 안 건드림)
                 self.q.put(("answer", q, self.bridge.ask_claude(q, persona), None))
             except Exception as e:
                 self.q.put(("answer", q, None, e))
@@ -1755,8 +1915,8 @@ class Pet:
             return
         for mark, act in (("[[사용량]]", self.show_usage), ("[[정리]]", self.ask_cleanup),
                           ("[[점검]]", lambda: self.start_maint(True)), ("[[보고서]]", self.open_latest),
-                          ("[[브리핑]]", self.show_briefing)):
-            if mark in answer:              # 클로드가 "이건 비서가 할 일"이라고 알려 준 경우
+                          ("[[브리핑]]", self.show_briefing), ("[[업데이트]]", self.pick_updates)):
+            if answer.strip() == mark:      # 클로드가 "이건 비서가 할 일"이라고 표시만 답한 경우(설명 속 표시는 실행 안 함)
                 b.hide()
                 act()
                 return
@@ -1894,7 +2054,7 @@ class Pet:
         s = self.ui
         grid = tk.Frame(parent, bg=PANEL)
         bw, bh = int(190 * s), int(9 * s)
-        for i, d in enumerate(helpers.drives()):
+        for i, d in enumerate(self.drives()):
             used = 1 - d["free"] / d["total"] if d["total"] else 0
             free_pct = 100 * (1 - used)
             low = d["free"] < float(self.cfg["disk_warn_gb"]) * GIB or free_pct < 8
@@ -2059,12 +2219,19 @@ class Pet:
                     w.bind("<ButtonRelease-1>", lambda e, u=it["url"]: os.startfile(u))
 
     # ------------------------------------------------------------ 디스크·큰 폴더 지켜보기 (알리기만 하고 지우지 않는다)
+    def drives(self):
+        """드라이브 목록. 브리핑처럼 잇달아 부를 때 같은 걸 두 번 읽지 않게 몇 초 동안 기억해 둔다."""
+        now = time.monotonic()
+        if self._drives is None or now - self._drives[0] > 5:
+            self._drives = (now, helpers.drives())
+        return self._drives[1]
+
     def check_disk(self):
         today = dt.date.today().isoformat()
         rec_all = self.st.setdefault("disk", {})
         msgs = []
         changes = bool(self.cfg["disk_change_alerts"])   # 끄면 '줄었다'는 말은 하지 않고 기록만 한다
-        for d in helpers.drives():
+        for d in self.drives():
             L, free = d["letter"], d["free"]
             rec = rec_all.get(L)
             if not rec or rec.get("date") != today:
@@ -2272,6 +2439,33 @@ class Pet:
         self.alert("관리 프로그램(PCMaintenance.ps1)을 찾지 못했습니다.\n오른쪽 클릭 → 설정 → '관리 프로그램 폴더 지정'에서 위치를 알려 주세요.", force=True)
         return False
 
+    def pick_updates(self, kind="All", rows=None):
+        """업데이트를 골라 설치하는 창(update_ui.py)을 띄운다. rows가 없으면 창에서 찾는다."""
+        if rows is None:
+            self.bubble.hide()
+        th = {k: globals()[k] for k in ("PANEL", "INK", "SUB", "BTN", "BTN_H", "FIELD", "ACCENT", "ACCENT_H", "ON_ACCENT",
+                                        "GOOD", "MID", "BAD")}
+        th.update(font=self.font, bold=self.bold, small=self.small, title=self.title)
+        update_ui.UpdateWindow.open(self, th, rows, kind)
+
+    def look_for_updates(self):
+        """점검이 끝난 뒤 업데이트를 뒤에서 찾는다. 있을 때만 창을 띄운다."""
+        def work():
+            try:
+                self.q.put(("updates", update_ui.find_updates(), None))
+            except Exception as e:
+                self.q.put(("updates", None, e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_updates(self, rows, err):
+        if err is not None:
+            self.notify(f"업데이트를 확인하지 못했습니다.\n{err}")
+        elif rows and self.hidden:                      # 게임 같은 전체화면 중에는 창을 띄우지 않는다
+            self.pending.append(f"업데이트 {len(rows)}개를 찾았습니다.\n질문창에 “업데이트”라고 하시면 골라서 설치할 수 있습니다.")
+        elif rows:
+            self.pick_updates("All", rows)
+
     def ask_cleanup(self):
         if not self.have_script():
             return
@@ -2282,7 +2476,8 @@ class Pet:
         self.button_row([("예, 진행합니다", lambda: self.start_maint(False), True), ("아니요", b.hide)])
         b.show(True)
 
-    def start_maint(self, report_only):
+    def start_maint(self, report_only, updates=None):
+        """updates: 끝난 뒤 업데이트 고르는 창을 띄울지. None이면 설정(update_picker)을 따른다."""
         if not self.have_script():
             return
         if self.job is not None:
@@ -2291,6 +2486,7 @@ class Pet:
             return
         self.bubble.hide()
         self.job = "준비 중"
+        self.maint_updates = bool(self.cfg["update_picker"]) if updates is None else updates
         self.set_state("work")
         self.say("점검만 하겠습니다. 아무것도 지우지 않습니다." if report_only else "정리와 점검을 시작하겠습니다.", 4)
 
@@ -2311,6 +2507,8 @@ class Pet:
             self.alert("점검을 끝내지 못했습니다.\n" + (str(err) if err else f"보고서가 만들어지지 않았습니다. (종료 코드 {rc})"), force=True)
             return
         warns, cleaned = self.bridge.parse_report(report)
+        if self.maint_updates:
+            self.look_for_updates()
         if self.hidden:
             self.pending.append(f"PC {'점검' if report_only else '정리·점검'}을 마쳤습니다. 주의할 점 {len(warns)}건.\n질문창에 “보고서 열어 줘”라고 하시면 보여 드립니다.")
             return
@@ -2380,6 +2578,14 @@ class Pet:
             self.next_usage = now + mins * 60
             if os.path.isfile(self.bridge.widget_file("usage_app.py")):
                 self.request_usage("auto")
+        if self.cfg["self_update"] and now >= self.next_self:
+            self.next_self = now + 6 * 3600
+            self.check_self()
+        if self.self_ready and self.can_restart():
+            self.self_ready = None
+            selfupdate.start_restart(pythonw())
+            self.quit()
+            return
         if now >= self.next_remind:
             self.next_remind = now + 6 * 3600
             self.remind()
@@ -2389,6 +2595,48 @@ class Pet:
         if now >= self.next_folders:
             self.next_folders = now + 3600
             self.check_folders()
+
+    def check_self(self, asked=False):
+        """비서의 새 버전이 있는지 보고, 있으면 받아 둔다. asked: 직접 시키셨을 때(결과를 말하고 바로 바꾼다)."""
+        if asked:
+            self.bubble.hide()
+        if self.self_ready:
+            self.self_now = self.self_now or asked
+            return
+        if self.self_busy:
+            return
+        self.self_busy = True
+        if asked:
+            self.say("비서의 새 버전이 있는지 확인하고 있습니다…", 30)
+
+        def work():
+            try:
+                self.q.put(("self", asked, selfupdate.prepare(), None))
+            except Exception as e:
+                self.q.put(("self", asked, None, e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_self(self, asked, ver, err):
+        self.self_busy = False
+        if ver:
+            self.self_ready, self.self_now = ver, asked
+        if not asked:
+            return                                       # 스스로 확인한 것이면 조용히. 실패해도 다음에 다시 한다
+        if ver:
+            self.say(f"새 버전({ver})을 받았습니다. 잠깐 꺼졌다 켜집니다.", 3)
+        elif err is not None:
+            self.alert(f"새 버전을 확인하지 못했습니다.\n{err}", force=True)
+        else:
+            self.say(f"지금 쓰시는 {selfupdate.current()}이 가장 새 버전입니다.", 5)
+
+    def can_restart(self):
+        """비서를 껐다 켜도 하시던 일에 방해가 안 되는 때인지."""
+        w = update_ui.UpdateWindow.current
+        if (self.asking or self.job is not None or self.bubble.wanted or self.usage_busy or self.news_busy
+                or self.state == "drag" or self.pending or (w is not None and w.win.winfo_exists())):
+            return False
+        return self.self_now or (not self.hidden and user_idle() >= 60)
 
     def remind(self):
         days = int(self.cfg["remind_after_days"])
@@ -2425,6 +2673,10 @@ class Pet:
                 self.on_answer(*item[1:])
             elif kind == "folders":
                 self.on_folders(item[1])
+            elif kind == "self":
+                self.on_self(*item[1:])
+            elif kind == "updates":
+                self.on_updates(*item[1:])
             elif kind == "news":
                 self.on_news(*item[1:])
             elif kind == "hotkey":
@@ -2439,6 +2691,8 @@ class Pet:
         self.cfg["daily_briefing"] = self.var_brief.get()
         self.cfg["briefing_news"] = self.var_news.get()
         self.cfg["disk_change_alerts"] = self.var_diskchg.get()
+        self.cfg["update_picker"] = self.var_updates.get()
+        self.cfg["self_update"] = self.var_selfup.get()
         self.cfg["quiet"] = self.var_quiet.get()
         self.cfg["theme"] = self.var_theme.get()
         if self.var_auto.get() != (int(self.cfg["usage_check_minutes"]) > 0):
@@ -2509,6 +2763,8 @@ class Pet:
 
     def quit(self):
         self.save_pos()
+        self.bridge.stop_children()
+        _SURFACES.clear()
         try:
             ctypes.windll.winmm.timeEndPeriod(1)
         except Exception:
