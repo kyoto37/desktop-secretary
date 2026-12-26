@@ -269,8 +269,12 @@ class Skin:
              "core_c": tuple(round(v + (130 - v) * 0.5 * dim) for v in core)}
         self.draw(d, tf, f, c)
         # 반투명한 곳이 있으므로 투명도를 미리 곱한 뒤 줄이고, Windows가 받는 순서(BGRA)로 바꾼다
-        r, g, b, a = im.convert("RGBa").reduce(SS).split()
-        return Image.merge("RGBA", (b, g, r, a)).tobytes()
+        im = im.convert("RGBa").reduce(SS)
+        try:
+            return im.tobytes("raw", "BGRa")                  # 채널을 쪼갰다 합치지 않고 한 번에 바꾼다
+        except ValueError:                                    # 이 변환을 모르는 오래된 Pillow
+            r, g, b, a = im.split()
+            return Image.merge("RGBA", (b, g, r, a)).tobytes()
 
 
 SKINS = {
@@ -293,6 +297,20 @@ try:
     SKINS.update({
         "gem_astrolabe": Skin("Gemini 시안 · 천체 고리 (SF)", _m.draw_astrolabe, squash=0.45),
         "gem_slime": Skin("Gemini 시안 · 젤리 (슬라임)", _m.draw_slime, rolls=False, squash=1.45),
+    })
+except ImportError:
+    pass
+try:
+    import skin_optic_jelly as _oj
+    SKINS.update({
+        "optic_jelly": Skin("옵틱 젤리 · 바이저 컴패니언", _oj.draw_optic_jelly, rolls=False, squash=1.35, plate=False, top_y=36),
+    })
+except ImportError:
+    pass
+try:
+    import skin_origami_bird as _ob
+    SKINS.update({
+        "origami_bird": Skin("오리가미 메신저 버드 (3D 턴테이블)", _ob.draw_origami_bird, rolls=False, squash=0.55, plate=False, top_y=40),
     })
 except ImportError:
     pass

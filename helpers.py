@@ -142,7 +142,7 @@ def find_shortcut(text, shortcuts):
 
 # ---------------------------------------------------------------- 알림(타이머)
 _REL = re.compile(r"(?:(\d+)\s*시간)?\s*(?:(\d+)\s*분)?\s*(?:(\d+)\s*초)?\s*(?:뒤에|뒤|후에|후|있다가|이따가|타이머)")
-_ABS = re.compile(r"(내일|모레)?\s*(오전|오후|아침|저녁|밤|새벽|낮)?\s*(\d{1,2})\s*시\s*(?:(\d{1,2})\s*분|(반))?\s*에?")
+_ABS = re.compile(r"(내일|모레)?\s*(오전|오후|아침|저녁|밤|새벽|낮)?\s*(?<!\d)(\d{1,2})\s*시(?!간)\s*(?:(\d{1,2})\s*분|(반))?\s*에?")
 _DAY = re.compile(r"(내일|모레)")
 _FILLER = re.compile(r"(알려\s*줘요?|알려\s*주세요|알려줘|알림|알람|깨워\s*줘|말해\s*줘|리마인드|해\s*줘|라고|하라고|맞춰\s*줘|"
                      r"설정|부탁해?|좀|나한테|저한테|\s+에\s*$)")
@@ -224,7 +224,7 @@ def parse_memo(text):
     flat = t.replace(" ", "")
     if "메모" not in flat and "적어" not in flat and "기억해" not in flat:
         return None
-    if "메모" in flat and any(k in flat for k in ("보여", "열어", "뭐있", "목록", "읽어", "볼래", "알려")):
+    if re.search(r"메모(?!리)", t) and any(k in flat for k in ("보여", "열어", "뭐있", "목록", "읽어", "볼래", "알려")):
         return ""
     m = re.match(r"^메모(?:\s+|\s*[:：]\s*)(.+)$", t)
     if m and not re.search(r"(해\s*줘|해줘|해\s*주세요)$", m.group(1)):

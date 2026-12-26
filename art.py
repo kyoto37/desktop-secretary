@@ -55,19 +55,30 @@ def panel(pw, ph, tail_h, tx, m, radius, s, fill, ink, dark):
     W, H = pw + 2 * m, ph + tail_h + 2 * m
     fill, ink = rgb(fill), rgb(ink)
     edge = mix(fill, ink, 0.22 if dark else 0.16)
-    big = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
+    # 둥근 모서리와 꼬리는 원래 해상도로 그리고, 똑같은 가운데 행은 축소 후 복제한다.
+    mid = m + radius + 2
+    skip = max(0, ph - (2 * radius + 5))
+    small_h = ph - skip
+    big = Image.new("RGBa", (W * SS, (H - skip) * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(big)
     lw = max(SS, round(1.1 * s * SS))
 
     def S(v):
         return v * SS
 
-    d.rounded_rectangle((S(m), S(m), S(m + pw) - 1, S(m + ph) - 1), radius=S(radius), fill=fill + (255,),
+    d.rounded_rectangle((S(m), S(m), S(m + pw) - 1, S(m + small_h) - 1), radius=S(radius), fill=fill + (255,),
                         outline=edge + (255,), width=lw)
-    for r, y in ((5.5 * s, ph + 7 * s), (3.0 * s, ph + 15.5 * s)):
+    for r, y in ((5.5 * s, small_h + 7 * s), (3.0 * s, small_h + 15.5 * s)):
         cx, cy = S(m + tx), S(m + y)
         d.ellipse((cx - S(r), cy - S(r), cx + S(r), cy + S(r)), fill=fill + (255,), outline=edge + (255,), width=lw)
-    shape = big.convert("RGBa").reduce(SS).convert("RGBA")     # 가장자리에 어두운 테가 생기지 않게 줄인다
+    shape = big.reduce(SS).convert("RGBA")
+    if skip:
+        full = Image.new("RGBA", (W, H))
+        full.paste(shape.crop((0, 0, W, mid)), (0, 0))
+        stripe = shape.crop((0, mid, W, mid + 1))
+        full.paste(stripe.resize((W, skip), Image.NEAREST), (0, mid))
+        full.paste(shape.crop((0, mid, W, H - skip)), (0, mid + skip))
+        shape = full
     # 그림자: 판 모양을 흐리게 해서 살짝 아래에 깐다
     a = shape.getchannel("A").filter(ImageFilter.GaussianBlur(max(2, m * 0.38)))
     a = a.point(lambda v: int(v * (0.42 if dark else 0.26)))
