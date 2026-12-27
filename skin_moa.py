@@ -32,9 +32,7 @@ def ground(im):
 
 
 class Moa:
-    LIVE = True
     HOVER = False
-    ROLLS = False
     GROUNDED = True          # 비서가 창을 띄우거나 튀기지 않는다. 걷는 거리는 아래 walk가 발걸음에 맞춰 정한다
     NAME = LABEL = "모아"
     HAPPY = 3.4              # 기뻐하는 시간(초)
@@ -207,7 +205,7 @@ class Moa:
     def top(self, w, h):
         return int(h * (0.44 if self.cur == "sleep" else 0.08))
 
-    def frame(self, pose, now, look, roll, speed, w, h, vy=0.0):
+    def frame(self, pose, now, look, speed, w, h):
         if self.data is None:
             self.load()
         dt = min(0.1, max(0.0, now - self.last))

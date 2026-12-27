@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 """바탕화면 비서. 작업 표시줄 위를 돌아다니고, 누르면 질문창이 나온다.
-- 모양은 skin_puppet.py의 해파리(기본)와 떠다니는 망토. skin_variants.py에 더한 모양도 메뉴에 나온다.
+- 모양은 skin_puppet.py의 해파리(기본)와 떠다니는 망토, skin_moa.py의 모아.
 - AI 사용량: 사용량 위젯 폴더의 usage_app.py 함수를 그대로 불러 읽는다(위젯 폴더에는 쓰지 않는다).
 - PC 정리·점검: 관리 프로그램 PCMaintenance.ps1을 실행하고, 만들어진 보고서를 읽어 알려 준다.
 - 전체화면 프로그램이 앞에 있으면 자동으로 숨는다.
 외부로 보내는 것은 없다."""
-import collections
 import ctypes
 import ctypes.wintypes as wt
 import datetime as dt
 import glob
 import html as htmlmod
+import importlib
 import importlib.util
 import json
 import math
@@ -31,22 +31,27 @@ from PIL import Image, ImageChops, ImageTk
 import art
 import envsync
 import helpers
-import skin_variants
 import selfupdate
 import update_ui
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "config.json")
-try:                                                     # 그림을 휘어 움직이는 캐릭터
-    from skin_puppet import SKINS as PUPPETS
-except Exception:                                        # numpy나 cv2가 없으면 숨결 계열로 켜진다
-    PUPPETS = {}
-try:                                                     # 바닥을 딛고 걷는 모아
-    from skin_moa import SKINS as MOA
-except Exception:
-    MOA = {}
-RETIRED = {"slime", "scifi", "swarm", "gpt_ratchet", "gpt_tideling", "gem_astrolabe", "gem_slime", "optic_jelly"}   # 메뉴에서 뺀 모양
-SKINS = {**PUPPETS, **{k: v for k, v in skin_variants.SKINS.items() if not PUPPETS or k not in RETIRED}, **MOA}      # 캐릭터 모양. 첫 번째가 기본
+# numpy는 켜질 때 계산용 일꾼을 CPU 수만큼 만들며 메모리를 수백 MB 잡아 둔다. 비서의 작은 그림에는 하나면 된다.
+_threads = os.environ.get("OPENBLAS_NUM_THREADS")
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+SKINS = {}                                               # 캐릭터 모양. 첫 번째가 기본
+for _name in ("skin_puppet", "skin_moa"):                # 해파리와 망토, 바닥을 딛고 걷는 모아
+    try:
+        SKINS.update(importlib.import_module(_name).SKINS)
+    except Exception:                                    # numpy나 cv2가 없다
+        pass
+if not SKINS:
+    import skin_plain
+    SKINS.update(skin_plain.SKINS)
+if _threads is None:                                     # 비서가 켜 주는 다른 프로그램(블렌더 등)에는 물려주지 않는다
+    del os.environ["OPENBLAS_NUM_THREADS"]
+else:
+    os.environ["OPENBLAS_NUM_THREADS"] = _threads
 LAUNCHER = "비서 켜기.pyw"
 
 # ---------------------------------------------------------------- Windows 도구
@@ -119,8 +124,6 @@ gdi32.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wt.UINT, ct
 gdi32.CreateDIBSection.restype = ctypes.c_void_p
 gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 gdi32.SelectObject.restype = ctypes.c_void_p
-gdi32.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-gdi32.GetPixel.restype = wt.DWORD
 gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
 gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
 
@@ -292,7 +295,6 @@ def pythonw():
 # ---------------------------------------------------------------- 설정
 DEFAULTS = {
     "character": "jelly",             # 캐릭터 모양: jelly(해파리), cloak(떠다니는 망토)
-    "adaptive_color": True,           # 숨결의 색을 주변 화면에 맞춰 바꾸기
     "maintenance_dir": "",            # PCMaintenance.ps1이 있는 폴더
     "widget_dir": os.path.join(os.path.expanduser("~"), "사용량보기"),   # usage_app.py가 있는 폴더
     "report_dir": "",                 # 비우면 문서\PC관리 보고서
@@ -868,7 +870,6 @@ class Pet:
 
         self.skin_name = self.cfg["character"] if self.cfg["character"] in SKINS else next(iter(SKINS))
         self.skin = SKINS[self.skin_name]
-        self._frames = collections.OrderedDict()
         self._drives = None
 
         self.root = r = tk.Tk()
@@ -901,22 +902,17 @@ class Pet:
                 self.x = float(min(max(pos[0] - self.w / 2, work[0]), work[2] - self.w))
         self.y = float(self.work[3] - self.h)
         self.state, self.until = "idle", time.monotonic() + 6
-        self.t0 = 0.0
         self.target = self.x
-        self.left = True
         self.vy = 0.0
-        self.blink_until, self.next_blink = 0.0, time.monotonic() + 3
-        self._shown_key, self._shown_pos = None, None
+        self._shown_pos = None
         self.press = None
         self.dragging = False
         self.hover = False
-        self.last_step = self.last_phys = time.monotonic()
+        self.last_phys = time.monotonic()
         self.vx = 0.0
-        self.hop_phase = None
         self.drag_v = [0.0, 0.0]; self.drag_at = None
         self.next_live = 0.0
         self.look_now = [0.0, 0.0]  # 핵이 지금 보고 있는 쪽(목표를 향해 부드럽게 따라간다)
-        self.roll = 0.0            # 굴러간 각도(도). 멈추면 가까운 쪽으로 마저 굴러 똑바로 선다
 
         self.hidden = False
         self.fs_count = 0
@@ -978,7 +974,6 @@ class Pet:
         self.var_auto = tk.BooleanVar(value=int(self.cfg["usage_check_minutes"]) > 0)
         self.var_startup = tk.BooleanVar(value=os.path.exists(self.startup_link()))
         self.var_skin = tk.StringVar(value=self.skin_name)
-        self.var_color = tk.BooleanVar(value=bool(self.cfg["adaptive_color"]))
         self.var_quiet = tk.BooleanVar(value=bool(self.cfg["quiet"]))
         self.var_brief = tk.BooleanVar(value=bool(self.cfg["daily_briefing"]))
         self.var_news = tk.BooleanVar(value=bool(self.cfg["briefing_news"]))
@@ -986,8 +981,6 @@ class Pet:
         self.var_selfup = tk.BooleanVar(value=bool(self.cfg["self_update"]))
         self.var_diskchg = tk.BooleanVar(value=bool(self.cfg["disk_change_alerts"]))
         self.var_theme = tk.StringVar(value=self.cfg["theme"] if self.cfg["theme"] in THEMES else "auto")
-        self.pal_target = None
-        self.next_sample = self.next_pal = 0.0
 
         if self.cfg.get("flicker_log", True):      # 터미널 창이 뜰 때마다 누가 띄웠는지 깜빡임기록.txt에 남긴다
             try:
@@ -1012,20 +1005,18 @@ class Pet:
             r.after(3200, lambda: self.show_briefing(auto=True))
         else:
             r.after(900, lambda: self.say(self.greeting() + f" 비서 {self.skin.NAME}입니다.\n저를 누르시고 무엇이든 말씀해 주세요.", 6))
-        try:
-            ctypes.windll.winmm.timeBeginPeriod(1)      # 타이머를 1ms 단위로(기본 15.6ms로는 1초에 30번쯤밖에 못 움직인다)
-        except Exception:
-            pass
+        self.fine = False
+        self.fine_timer(True)
         r.after(self.TICK, self.tick)
 
     # ------------------------------------------------------------ 그리기·움직임
     def pose(self):
         if self.state == "idle" and self.hover and getattr(self.skin, "HOVER", False):
             return "hover"
-        return {"fall": "drag", "hop": "happy", "cheer": "happy"}.get(self.state, self.state)
+        return {"fall": "drag", "cheer": "happy"}.get(self.state, self.state)
 
     def look(self):
-        """핵이 마우스를 바라보는 방향. 그림을 너무 많이 만들지 않게 몇 단계로만 나눈다."""
+        """마우스를 바라보는 방향을 look_now에 적는다."""
         mx, my = cursor_pos()
         dx, dy = mx - (self.x + self.w / 2), my - (self.y + self.h * 0.55)
         goal = (0, 0) if abs(dx) > 900 * self.ui or abs(dy) > 900 * self.ui else \
@@ -1033,51 +1024,20 @@ class Pet:
         for i in (0, 1):                 # 한 번에 튀지 않고 미끄러지듯 따라간다
             d = goal[i] - self.look_now[i]
             self.look_now[i] = goal[i] if abs(d) < 0.5 else self.look_now[i] + d * 0.18
-        return (round(self.look_now[0]), round(self.look_now[1]))
 
     def render(self):
         now = time.monotonic()
         if self.grounded() and self.state not in ("drag", "fall"):    # 들어 올려졌거나 내려앉는 중이 아니면 무조건 바닥에 선다
             self.y = float(self.floor())
         pose = self.pose()
-        if getattr(self.skin, "LIVE", False):                 # 흐르는 형태: 미리 그려 둔 그림 없이 매번 새로 그린다
-            pos = (int(self.x), int(self.y))
-            moved = pos != self._shown_pos
-            if now >= self.next_live or self._shown_key is None:
-                self.next_live = now + 1.0 / self.skin.fps(pose) - 0.004
-                self.look()
-                look = tuple(self.look_now) if pose in ("idle", "hover") else (0, 0)
-                data = self.skin.frame(pose, now, look, self.roll, self.vx / (30.0 * self.px), self.w, self.h,
-                                       self.vy / (107.0 * self.px))
-                layered_update(self.hwnd, pos[0], pos[1], self.w, self.h, data)
-                self._shown_key = "live"
-            elif moved:
-                u32.SetWindowPos(self.hwnd, None, pos[0], pos[1], 0, 0, 0x0001 | 0x0004 | 0x0010)
-            if moved:
-                self._shown_pos = pos
-                if self.bubble_ready and self.bubble.visible:
-                    self.bubble.place()
-            return
-        if getattr(self.skin, "ROLLS", False):
-            look = self.look() if pose in ("idle", "hover") and self.roll % 360 == 0 else (0, 0)
-            k = self.skin.key(pose, now, now < self.blink_until, self.left, look, round(self.roll / 2) * 2 % 360)
-        elif getattr(self.skin, "LOOKS", False) and pose in ("idle", "hover"):
-            k = self.skin.key(pose, now, now < self.blink_until, self.left, self.look())
-        else:
-            k = self.skin.key(pose, now, now < self.blink_until, self.left)
-        key = (self.skin_name, k)
         pos = (int(self.x), int(self.y))
         moved = pos != self._shown_pos
-        if key != self._shown_key:
-            data = self._frames.get(key)
-            if data is None:
-                if len(self._frames) >= 700:                  # 가득 차면 가장 오래 안 쓴 그림부터 버린다(통째로 비우면 잠깐 끊긴다)
-                    self._frames.popitem(last=False)
-                data = self._frames[key] = to_bgra(self.skin.draw(key[1], self.w, self.h))
-            else:
-                self._frames.move_to_end(key)
+        if now >= self.next_live:
+            self.next_live = now + 1.0 / self.skin.fps(pose) - 0.004
+            self.look()
+            look = tuple(self.look_now) if pose in ("idle", "hover") else (0, 0)
+            data = self.skin.frame(pose, now, look, self.vx / (30.0 * self.px), self.w, self.h)
             layered_update(self.hwnd, pos[0], pos[1], self.w, self.h, data)
-            self._shown_key = key
         elif moved:
             u32.SetWindowPos(self.hwnd, None, pos[0], pos[1], 0, 0, 0x0001 | 0x0004 | 0x0010)
         if moved:
@@ -1085,54 +1045,13 @@ class Pet:
             if self.bubble_ready and self.bubble.visible:
                 self.bubble.place()
 
-    # ------------------------------------------------------------ 화면에 맞춰 색 바꾸기
-    def sample_screen(self):
-        """캐릭터 양옆·위쪽 화면의 평균색. 화면 점 몇 개만 읽는다(저장하거나 보내지 않는다)."""
-        x, y, m = int(self.x), int(self.y), int(22 * self.ui)
-        top = y + self.skin.top(self.w, self.h)
-        pts = [(px, top + int((self.h - (top - y)) * f)) for px in (x - m, x - 2 * m, x + self.w + m, x + self.w + 2 * m)
-               for f in (0.15, 0.5, 0.85)] + [(x + int(self.w * f), top - m) for f in (0.2, 0.5, 0.8)]
-        dc = u32.GetDC(None)
-        tot, n = [0, 0, 0], 0
-        for px, py in pts:
-            c = gdi32.GetPixel(dc, px, py)
-            if c == 0xFFFFFFFF:            # 화면 밖
-                continue
-            tot[0] += c & 255; tot[1] += (c >> 8) & 255; tot[2] += (c >> 16) & 255
-            n += 1
-        u32.ReleaseDC(None, dc)
-        return tuple(v // n for v in tot) if n else None
-
-    def update_color(self, now):
-        if not hasattr(self.skin, "palette_for"):
-            return
-        if not self.cfg["adaptive_color"]:
-            self.pal_target = self.skin.DEFAULT_PALETTE
-        elif now >= self.next_sample and not self.bubble.wanted and self.state not in ("drag", "fall", "hop"):
-            self.next_sample = now + 2.0
-            bg = self.sample_screen()
-            if bg:
-                self.pal_target = self.skin.palette_for(bg)
-        if self.pal_target and now >= self.next_pal:          # 한 번에 바꾸지 않고 서서히 다가간다
-            self.next_pal = now + 0.2
-            cur = self.skin.get_palette()
-            new = tuple(tuple(t if abs(t - c) <= 4 else c + round((t - c) * 0.35) for c, t in zip(cc, tt))
-                        for cc, tt in zip(cur, self.pal_target))
-            if new != cur:
-                self.skin.set_palette(new)
-                self._frames.clear()
-                self._shown_key = None
-
     def set_skin(self):
         name = self.var_skin.get()
         if name in SKINS and name != self.skin_name:
             self.skin_name, self.skin = name, SKINS[name]
-            self.roll = 0.0
-            if self.grounded() and self.state == "hop":
-                self.set_state("idle", 2)
             self.cfg["character"] = name
             save_config(self.cfg)
-            self._shown_key = None
+            self.next_live = 0.0
             self.bubble.hide()
             self.say(f"모양을 바꿨습니다. 이제 {self.skin.NAME}입니다.", 4)
 
@@ -1148,18 +1067,28 @@ class Pet:
         return getattr(self.skin, "GROUNDED", False)
 
     def set_state(self, state, secs=0.0):
-        if state == "hop":                         # 뛰기 전에 먼저 움츠린다
-            if self.state in ("hop", "cheer"):
-                return
-            if getattr(self.skin, "HAPPY", 0):     # 떠다니는 캐릭터는 창이 뛰는 대신 제 동작으로 기뻐한다
-                self.state, self.t0 = "cheer", time.monotonic()
-                self.until = self.t0 + self.skin.HAPPY
-                return
-            self.hop_phase = "crouch"
-            self.impact(0.55)
         self.state = state
-        self.t0 = time.monotonic()
-        self.until = self.t0 + secs
+        self.until = time.monotonic() + secs
+
+    def cheer(self):
+        """제 동작으로 기뻐한다."""
+        if self.state != "cheer":
+            self.set_state("cheer", self.skin.HAPPY)
+
+    def fine_timer(self, on):
+        """Windows 타이머를 1ms 단위로(기본 15.6ms로는 1초에 30번쯤밖에 못 움직인다). 자거나 숨어 있을 때는 풀어 PC를 쉬게 한다."""
+        if on == self.fine:
+            return
+        try:
+            (ctypes.windll.winmm.timeBeginPeriod if on else ctypes.windll.winmm.timeEndPeriod)(1)
+            self.fine = on
+        except Exception:
+            pass
+
+    def calm(self):
+        """창이 움직이지 않는 때인지. 이때는 다음 장면을 그릴 시각까지 쉬어도 된다."""
+        return (self.state in ("idle", "sleep", "work", "alert", "cheer") and not self.vx and not self.bubble.wanted
+                and self.press is None)
 
     def tick(self):
         now = time.monotonic()
@@ -1174,7 +1103,6 @@ class Pet:
                 self.every_second()
             if not self.hidden:
                 self.step(now)
-                self.update_color(now)
                 self.render()
                 self.timers(now)
         except Exception:
@@ -1191,27 +1119,22 @@ class Pet:
         if self.hidden:
             # 전체화면으로 숨어 있을 때는 덜 자주 깬다. 전체화면 확인과 1초마다 하는 일(알림 등)의 차례는 지킨다.
             delay = min(200, math.ceil((min(self.next_fs, self.next_second) - end) * 1000))
+        elif self.calm():
+            delay = min(100, math.ceil((self.next_live + 0.004 - end) * 1000))     # 0.004는 render에서 미리 당겨 둔 만큼
         else:
             delay = self.TICK - int((end - now) * 1000)
+        self.fine_timer(not self.hidden and self.state != "sleep")
         self.root.after(max(1, delay), self.tick)
 
     def step(self, now):
         st = self.state
-        k = min(max((now - self.last_step) / 0.04, 0.0), 3.0)     # 지난 시간만큼만 움직인다(예전 한 걸음 = 0.04초)
-        self.last_step = now
         if now >= self.next_mon and st != "drag":
             self.next_mon = now + 1.0
             self.mon, self.work = monitor_at(self.x + self.w / 2, self.y + self.h / 2)
             self.root.attributes("-topmost", True)
-        if now >= self.next_blink:
-            self.blink_until = now + 0.15
-            self.next_blink = now + random.uniform(2.5, 6)
-
         dt = min(max(now - self.last_phys, 0.0), 0.05)
         self.last_phys = now
         g = 520.0 * self.px                         # 중력 (화면 점/초²)
-        rolls = getattr(self.skin, "ROLLS", False)
-        rpx = self.skin.RADIUS * self.w / 256.0 if rolls else 1.0     # 구르는 반지름
         if st == "drag":
             return
         if st == "fall":                            # 던져진 대로 날아가다 바닥에 닿으면 눌렸다가 한 번 튄다
@@ -1219,7 +1142,7 @@ class Pet:
                 self.vy = max(0.0, self.vy)
             self.vy += g * dt
             self.y += self.vy * dt
-            self.move_x(self.vx * dt, rpx, rolls, 0.4)
+            self.move_x(self.vx * dt, 0.4)
             if self.y >= self.floor():
                 self.y = self.floor()
                 hit = self.vy / (107.0 * self.px)   # 1 = 제자리 뛰기만큼의 세기
@@ -1234,26 +1157,6 @@ class Pet:
                     self.set_state("work" if self.job is not None or self.asking else "idle", 1.5)
                     self.save_pos()
             return
-        if st == "hop":                             # 움츠렸다가 뛰어올라 포물선으로 떨어지고, 닿으면 눌렸다가 작게 한 번 더 튄다
-            if self.hop_phase == "crouch":
-                self.y = self.floor()
-                if now - self.t0 >= 0.10:
-                    self.hop_phase = "air"
-                    self.vy = -107.0 * self.px
-            else:
-                self.vy += g * dt
-                self.y += self.vy * dt
-                if self.y >= self.floor() and self.vy > 0:
-                    self.y = self.floor()
-                    if self.hop_phase == "air":
-                        self.impact(0.9)
-                        self.hop_phase = "bounce"
-                        self.vy = -self.vy * 0.30
-                    else:
-                        self.impact(0.3)
-                        self.vy = 0.0
-                        self.set_state("work" if self.asking else "idle", 2)
-            return
         self.y = self.floor()
         self.vy = 0.0
 
@@ -1264,7 +1167,7 @@ class Pet:
             if self.grounded():                     # 발걸음에 맞춰 나아가 발이 미끄러지지 않는다
                 step, done = self.skin.walk(d, dt, self.w)
                 self.vx = 0.0
-                self.move_x(step, rpx, rolls)
+                self.move_x(step)
                 if done:
                     self.set_state("idle", random.uniform(8, 20))
                 return
@@ -1274,25 +1177,19 @@ class Pet:
             self.vx += math.copysign(min(abs(dv), acc * dt * (2.2 if dv * self.vx < 0 else 1)), dv)
             step = self.vx * dt
             if abs(d) < 1.0 and abs(self.vx) < 12 * self.px or (step and abs(step) >= abs(d) and step * d > 0):
-                self.move_x(d, rpx, rolls)
+                self.move_x(d)
                 self.vx = 0.0
                 self.set_state("idle", random.uniform(8, 20))
             else:
-                self.move_x(step, rpx, rolls)
+                self.move_x(step)
             return
         if self.grounded():                         # 걷다 멈췄으면 떼던 발을 마저 딛는다
             self.vx = 0.0
-            self.move_x(self.skin.settle(dt, self.w), rpx, rolls)
+            self.move_x(self.skin.settle(dt, self.w))
         if self.vx:                                 # 던져졌거나 밀린 뒤: 바닥 마찰로 서서히 멈춘다
-            self.move_x(self.vx * dt, rpx, rolls, 0.45)
+            self.move_x(self.vx * dt, 0.45)
             drag = (26.0 * self.px + abs(self.vx) * 0.9) * dt
             self.vx = 0.0 if abs(self.vx) <= drag else self.vx - math.copysign(drag, self.vx)
-        elif rolls and self.roll:                   # 기울어진 채 멈췄으면, 가까운 쪽으로 마저 굴러 똑바로 선다(미끄러지지 않고 구른 만큼 움직인다)
-            d = -self.roll if self.roll <= 180 else 360 - self.roll
-            turn = d if abs(d) < 0.4 else math.copysign(max(abs(d) * min(1.0, 4.5 * dt), min(abs(d), 25 * dt)), d)
-            self.move_x(math.radians(turn) * rpx, rpx, rolls)
-            if abs(d) < 0.4:
-                self.roll = 0.0
         if st == "idle":
             if self.sleepy() and not self.bubble.wanted and self.job is None and not self.asking:
                 self.set_state("sleep")
@@ -1308,8 +1205,8 @@ class Pet:
             if now >= self.until:
                 self.set_state("work" if self.job is not None else "idle", 3)
 
-    def move_x(self, dx, rpx, rolls, bounce=0.0):
-        """옆으로 움직이고 그만큼 구른다. 화면 끝에 닿으면 멈추거나(bounce=0) 튕긴다."""
+    def move_x(self, dx, bounce=0.0):
+        """옆으로 움직인다. 화면 끝에 닿으면 멈추거나(bounce=0) 튕긴다."""
         lo, hi = self.work[0], self.work[2] - self.w
         nx = self.x + dx
         if nx < lo or nx > hi:
@@ -1317,8 +1214,6 @@ class Pet:
             if bounce and abs(self.vx) > 60:
                 self.impact(min(1.0, abs(self.vx) / (400.0 * self.px)), side=True)
             self.vx = -self.vx * bounce
-        if rolls:
-            self.roll = (self.roll + math.degrees((nx - self.x) / rpx)) % 360
         self.x = nx
 
     def impact(self, strength, side=False):
@@ -1352,16 +1247,7 @@ class Pet:
         if self.cfg["walk"] and random.random() < chance:
             lo, hi = self.walk_range()
             self.target = float(min(max(self.x + random.uniform(-1, 1) * 500 * self.ui, lo), hi))
-            if getattr(self.skin, "ROLLS", False):   # 도착했을 때 똑바로 서 있도록, 바퀴 수가 딱 떨어지는 곳으로 간다
-                rpx = self.skin.RADIUS * self.w / 256.0
-                n = round((math.degrees((self.target - self.x) / rpx) + self.roll) / 360)
-                for n in (n, n - 1, n + 1):
-                    goal = self.x + math.radians(360 * n - self.roll) * rpx
-                    if lo <= goal <= hi:
-                        self.target = float(goal)
-                        break
             if abs(self.target - self.x) > 30:
-                self.left = self.target < self.x
                 self.set_state("walk")
                 return
         self.set_state("idle", random.uniform(8, 20))
@@ -1429,7 +1315,7 @@ class Pet:
             self.bubble.hide()
             return
         if self.state in ("idle", "walk", "sleep"):
-            self.set_state("hop")
+            self.cheer()
         self.ask()
         self.root.after(120, self.grab_focus)
 
@@ -1498,7 +1384,7 @@ class Pet:
             self.show_pending()
             return
         if self.state in ("idle", "walk", "sleep", "alert"):
-            self.set_state("hop")
+            self.cheer()
         self.ask()
 
     def on_right(self, e):
@@ -1543,8 +1429,6 @@ class Pet:
         for name, skin in SKINS.items():
             look.add_radiobutton(label=skin.LABEL, value=name, variable=self.var_skin, command=self.set_skin)
         s.add_cascade(label="캐릭터 모양", menu=look)
-        if hasattr(self.skin, "palette_for"):      # 색이 바뀌는 모양일 때만 보여 준다
-            s.add_checkbutton(label="화면에 맞춰 색 바꾸기", variable=self.var_color, command=self.apply_toggles)
         th = tk.Menu(s, tearoff=0, font=self.small)
         for label, value in (("Windows 설정 따르기", "auto"), ("밝게", "light"), ("어둡게", "dark")):
             th.add_radiobutton(label=label, value=value, variable=self.var_theme, command=self.apply_toggles)
@@ -1941,7 +1825,7 @@ class Pet:
     def on_answer(self, q, answer, err):
         self.asking = False
         if self.state == "work" and self.job is None:
-            self.set_state("hop" if not self.hidden else "idle", 2)
+            self.cheer()
         b = self.bubble
         b.clear()
         self.panel = "answer"
@@ -2573,7 +2457,10 @@ class Pet:
             self.text(b.body, "지금 손봐야 할 것은 없습니다.", fg=GOOD).pack(anchor="w", pady=(int(6 * self.ui), 0))
         self.button_row([("보고서 열기", lambda: (os.startfile(report), b.hide()), True), ("닫기", b.hide)])
         b.show(True)
-        self.set_state("alert" if warns else "hop", 1.6)
+        if warns:
+            self.set_state("alert", 1.6)
+        else:
+            self.cheer()
 
     def open_latest(self):
         self.bubble.hide()
@@ -2661,6 +2548,7 @@ class Pet:
             self.say("비서의 새 버전이 있는지 확인하고 있습니다…", 30)
 
         def work():
+            selfupdate.tidy()                            # 켜진 지 2분이 지나 잘 돌고 있으니, 이번 버전에서 빠진 파일을 치운다
             try:
                 ver = selfupdate.prepare()
             except Exception as e:
@@ -2753,7 +2641,6 @@ class Pet:
         was_quiet = bool(self.cfg["quiet"])
         self.cfg["walk"] = self.var_walk.get()
         self.cfg["hide_on_fullscreen"] = self.var_fs.get()
-        self.cfg["adaptive_color"] = self.var_color.get()
         self.cfg["daily_briefing"] = self.var_brief.get()
         self.cfg["briefing_news"] = self.var_news.get()
         self.cfg["disk_change_alerts"] = self.var_diskchg.get()
@@ -2831,10 +2718,7 @@ class Pet:
         self.save_pos()
         self.bridge.stop_children()
         _SURFACES.clear()
-        try:
-            ctypes.windll.winmm.timeEndPeriod(1)
-        except Exception:
-            pass
+        self.fine_timer(False)
         self.root.destroy()
 
 
