@@ -182,9 +182,11 @@ def undo(added):
             pass
 
 
-def launch():
+def launch(python=None):
+    """비서를 켠다. 켠 것을 지켜볼 수 있게, 여기서 정한 파이썬 그대로 켜지도록 표시해 둔다(envsync.STAY)."""
     pyw = next(f for f in sorted(os.listdir(HERE)) if f.endswith(".pyw"))
-    return subprocess.Popen([sys.executable, os.path.join(HERE, pyw)], cwd=HERE)
+    return subprocess.Popen([python or sys.executable, os.path.join(HERE, pyw)], cwd=HERE,
+                            env=dict(os.environ, DESKTOP_SECRETARY_STAY="1"))
 
 
 def result(**k):
