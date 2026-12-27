@@ -1,9 +1,9 @@
 {
- "version": "2026.12.27.3",
+ "version": "2026.12.27.5",
  "files": {
   "Environment.ps1": "67e92e0b1eb05eed78b8fa36bb56c4e6a46eb11c3d60b732cc39224b2c37c4fd",
   "PCMaintenance.ps1": "7de15023eb36fa33941b7f25ab6de5d613c2f0acc351649aa18e3f572ea93952",
-  "README.md": "0ca1b700f6786a3e4833e74d48f3d06efc275a5787c39a5305bfed622fac0658",
+  "README.md": "348742ad8e8a2b0a810ea665b5f30718bddf739fc593c81c390cf9936454169b",
   "UpdateInstall.ps1": "30f7c926c346394689d5d083df7ec74fba452f81a8e8469147d3bfb944938dc7",
   "UpdateList.ps1": "7bfab78086c3a2b274b2183ecb2b58d90c01d07eaf2f751f738ea046fb5eb55f",
   "UpdateRules.ps1": "141c0b83e2331141a7c151aeb6cfd87192634b982f704e4576e3aa90ecc33b27",
@@ -12,7 +12,7 @@
   "envsync.py": "a91c40fecf2fdc70ea232ec9404762562885c1d8d4524881ff7a9f58fa970095",
   "flicker_log.py": "1dbf3914063433ca11eb6ebb4b7deb67814b7a134f01e90d65d353094e3d4140",
   "helpers.py": "049fadad3d56341466c5bb5747bb2c842aa85be8a49dbfb763b1eafe9f10f95a",
-  "pet.py": "1304e6656869627e90795e08a8cb5a8f433a9a33bfc71c4f1239a442552b2b1d",
+  "pet.py": "aa49fc17414f4c9ffb02a91f7a155f6dcc882fe8f2356cb005163e3db65daf65",
   "selfupdate.py": "a9017519ef1b9ee4bb2de6fe63c5f18491e2bad3c151f98be7832527905bc2b5",
   "skin_flow.py": "808e0375aefb43ebf3de65c2b2225795ea6cb5f6cf59d661a91dcd236c64cd78",
   "skin_moa.py": "e5ea20f703a0ec30fbb70e02c35d8ef07fd8d3ad294ba8cda35f484c5e090707",
@@ -20,6 +20,7 @@
   "skin_sumgyeol.py": "69a16b162f5deee3a057212d1743d0367bf827584b0a98c2c0d0e2ec83fe30aa",
   "skin_variants.py": "dcf8483b27dd493cfc2df6db9366ccbcf3359c5cae7931a1badcad40d69afff6",
   "update_ui.py": "7d7e0f7fdacebd52ffcbd31a44699f10c7f1b215b909166786a6ed1bc2f2e51d",
+  "usage_app.py": "9f19b0b2427a742f6d684986513b483cf182d306cf4e2427fd33ce25eec2e543",
   "비서 켜기.pyw": "174644c9d68331b0dfcd0ae237edd975735d3126d483d591aa0062186ee1a862",
   "캐릭터 그림/cloak.npy": "627a83a34d8a96710b04850870fe7669d00757530014fc408965371fc0e32fd6",
   "캐릭터 그림/cloak_happy.npy": "e437725a9ca9f1a035cc22d07131f8bfe70f8dcd09f4901022ce78b2e2214470",
