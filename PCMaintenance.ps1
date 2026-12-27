@@ -117,7 +117,7 @@ foreach ($c in $clean) {
 Table @('항목', '위치', '파일 수', $verb, '비고') $rows @(2, 3)
 try {
     $bin = 0L; $binCount = 0
-    foreach ($i in (New-Object -ComObject Shell.Application).Namespace(10).Items()) { $binCount++; $bin += [long]$i.Size }
+    foreach ($i in (New-Object -ComObject Shell.Application).Namespace(10).Items()) { $binCount++; $bin += [long]$i.ExtendedProperty('System.Size') }      # Size는 2GB를 넘으면 틀린다
     Html "<p>휴지통: $('{0:N0}' -f $binCount)개, $(Size $bin) <span class='m'>(스스로 비우지 않습니다)</span></p>"
     if ($bin -ge 1GB) { Warn "휴지통에 $(Size $bin)가 쌓여 있습니다. 필요 없으면 비워 주세요." }
 } catch { Html "<p class='m'>휴지통 크기를 읽지 못했습니다.</p>" }
