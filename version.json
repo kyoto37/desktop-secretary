@@ -1,7 +1,7 @@
 {
- "version": "2026.12.27.2",
+ "version": "2026.12.27.3",
  "files": {
-  "Environment.ps1": "88464ccb0c24590fb563e318ee81a62f4a7299dda52ca41978491015fe65e711",
+  "Environment.ps1": "67e92e0b1eb05eed78b8fa36bb56c4e6a46eb11c3d60b732cc39224b2c37c4fd",
   "PCMaintenance.ps1": "7de15023eb36fa33941b7f25ab6de5d613c2f0acc351649aa18e3f572ea93952",
   "README.md": "0ca1b700f6786a3e4833e74d48f3d06efc275a5787c39a5305bfed622fac0658",
   "UpdateInstall.ps1": "30f7c926c346394689d5d083df7ec74fba452f81a8e8469147d3bfb944938dc7",

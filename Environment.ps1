@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 # 비서 전용 파이썬과 부품을 정해진 버전 그대로 받아 .runtime 폴더에 넣는다. PC에 깔린 파이썬은 쓰지도 바꾸지도 않는다.
-# 어느 PC에서나 같은 환경이 되도록 버전은 여기 한 곳에만 적는다. 내용을 바꾸면 $EnvId도 새 이름으로 바꾼다.
+# 어느 PC에서나 같은 환경이 되도록 버전은 여기 한 곳에만 적는다(아스프릿 작업용 파이썬 3.15와 같은 판). 내용을 바꾸면 $EnvId도 새 이름으로 바꾼다.
 #   Environment.ps1              없으면 받아서 만들고, 그 폴더를 알려 준다
 #   Environment.ps1 -PathOnly    만들어져 있으면 그 폴더를 알려 주고, 없으면 아무것도 안 한다
 param([switch]$PathOnly)
@@ -8,17 +8,17 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
-$EnvId = 'py3.15.3-1'
+$EnvId = 'py3.15.3-2'
 $Python = '3.15.3'
 $Parts = @(
     @{ To = ''; Url = 'https://www.python.org/ftp/python/3.15.3/python-3.15.3-amd64.zip'
        Sha = 'dbc2e800084e725942726e67cc8d9e65574b3c8287f3f09bb89429a8ac284307' }
     @{ To = 'Lib\site-packages'; Url = 'https://files.pythonhosted.org/packages/44/05/fdb6a79aee10861165526b41b7b440e36ee1ff58613b2fbefe3acbf06d4f/pillow-13.0.0-cp315-cp315-win_amd64.whl'
        Sha = 'd4737f50d23ddd11d6685faacbb9252887dde0bc7997127757247983d74399d6' }
-    @{ To = 'Lib\site-packages'; Url = 'https://files.pythonhosted.org/packages/5a/7e/a4c5b4b30dbab285b380130dbf780bccece06de020221491058ea2c66310/numpy-2.5.5-cp315-cp315-win_amd64.whl'
-       Sha = 'ae9cfe4e985139c5f2db69d4310de7348bd0abc02cfdc06991c4419065f6fdca' }
-    @{ To = 'Lib\site-packages'; Url = 'https://files.pythonhosted.org/packages/26/d1/a52c8d8e1cecf86725930170dfba1c7c1f59674ac8f131e96583aa41433d/opencv_python_headless-5.1.0.95-cp37-abi3-win_amd64.whl'
-       Sha = '2fd11ce2e88feb28869ad5762a31546ce0062e7c55c130c425ccd3918a19e4fa' }
+    @{ To = 'Lib\site-packages'; Url = 'https://files.pythonhosted.org/packages/50/bc/d2651b155ecc608a77e6f4d15495c11f14f19bb98f8bf0c5b0d38f86dda1/numpy-2.5.4-cp315-cp315-win_amd64.whl'
+       Sha = '332f3378fe077dd850e677ec01bdcc4f22368fb5d50ef10b2c79230b1bf5a592' }
+    @{ To = 'Lib\site-packages'; Url = 'https://files.pythonhosted.org/packages/b2/40/e8c3938d34f22e629a7c599482360b1cadebc22b3c5b25bbbdccded52624/opencv_python-5.1.0.95-cp37-abi3-win_amd64.whl'
+       Sha = 'ab505983b1c1e21e89b5c43bf59cccc805b8aa7981f4385a17812efa63ceccb9' }
 )
 
 $root = Join-Path $PSScriptRoot '.runtime'
