@@ -42,6 +42,74 @@ except Exception:                                        # numpy나 cv2가 없�
     PUPPETS = {}
 RETIRED = {"slime", "scifi", "swarm", "gpt_ratchet", "gpt_tideling", "gem_astrolabe", "gem_slime", "optic_jelly"}   # 메뉴에서 뺀 모양
 SKINS = {**PUPPETS, **{k: v for k, v in skin_variants.SKINS.items() if not PUPPETS or k not in RETIRED}}      # 캐릭터 모양. 첫 번째가 기본
+OWN_DIR = os.path.join(HERE, "내 캐릭터")                 # 이 PC에만 두는 모양. 업데이트가 건드리지 않는다
+
+
+def log_error(head):
+    import traceback
+    try:
+        with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {head}\n{traceback.format_exc()}\n")
+    except OSError:
+        pass
+
+
+def try_skin(s, w=120, h=138):
+    """개인용 모양을 메뉴에 넣기 전에 한 번씩 불러 본다. 잘못됐으면 오류를 낸다."""
+    if not all(isinstance(getattr(s, n, None), str) and getattr(s, n) for n in ("NAME", "LABEL")):
+        raise ValueError("NAME과 LABEL이 있어야 한다")
+    for n in ("HAPPY", "ALERT", "WALK_SPEED"):
+        if not 0 <= float(getattr(s, n, 0)) <= 1000:
+            raise ValueError(n + " 값이 이상하다")
+    float(s.top(w, h))
+    for i, pose in enumerate(("idle", "walk", "happy", "work", "alert", "drag", "sleep")):
+        if getattr(s, "LIVE", False):
+            if len(s.frame(pose, 0.1 * i, (0, 0), 0.0, 0.0, w, h)) != w * h * 4 or not s.fps(pose) > 0:
+                raise ValueError("그림 크기나 빠르기가 맞지 않는다: " + pose)
+        else:
+            s.draw(s.key(pose, 0.1 * i, False, True), w, h)
+    if hasattr(s, "walk"):
+        step, done = s.walk(0.0, 0.01, w)
+        float(step)
+    if hasattr(s, "settle"):
+        float(s.settle(0.01, w))
+
+
+def own_skins(folder=OWN_DIR):
+    """'내 캐릭터' 폴더의 파이썬 파일마다 SKINS = {"이름": 모양}을 읽는다. 폴더가 없으면 빈 목록, 잘못된 것은 error.log에 적고 건너뛴다.
+    모양이 값으로 알려 주는 것(없으면 원래 움직임):
+      GROUNDED  True면 들어 올렸을 때 말고는 바닥에서 뜨지 않는다(창이 뛰거나 튀지 않는다)
+      HAPPY, ALERT  기뻐하는 시간, 알리는 시간(초)
+      WALK_SPEED  걷는 빠르기(기본 30)
+      walk(남은 거리, 지난 시간, 너비) -> (옮길 거리, 다 왔는지)  걸음에 맞춰 스스로 나아갈 때
+      settle(지난 시간, 너비) -> 옮길 거리  걷다 멈췄을 때 떼던 발을 마저 디딜 때"""
+    out = {}
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".py") and not n.startswith("_"))
+    except OSError:
+        return out
+    for i, n in enumerate(names):
+        try:
+            spec = importlib.util.spec_from_file_location(f"own_skin_{i}", os.path.join(folder, n))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            found = dict(mod.SKINS)
+        except (Exception, SystemExit):
+            log_error(f"내 캐릭터를 읽지 못함: {n}")
+            continue
+        for k, s in found.items():
+            try:
+                if not isinstance(k, str) or k in SKINS or k in out:
+                    raise ValueError(f"이름이 겹치거나 글자가 아니다: {k}")
+                try_skin(s)
+                out[k] = s
+            except (Exception, SystemExit):
+                log_error(f"내 캐릭터를 쓸 수 없음: {n} {k}")
+    return out
+
+
+OWN = own_skins()
+SKINS.update(OWN)
 LAUNCHER = "비서 켜기.pyw"
 
 # ---------------------------------------------------------------- Windows 도구
@@ -955,7 +1023,12 @@ class Pet:
         r.update_idletasks()
         self.hwnd = u32.GetParent(r.winfo_id())
         u32.SetWindowLongW(self.hwnd, -20, u32.GetWindowLongW(self.hwnd, -20) | 0x80000)   # WS_EX_LAYERED
-        self.render()
+        try:
+            self.render()
+        except Exception:
+            if not self.drop_own():
+                raise
+            self.render()
         self.bubble = Bubble(self)
         # 말풍선 안에서 치거나 누르면 자동 닫기 시간을 처음부터 다시 센다
         for seq in ("<Button>", "<Key>"):
@@ -1031,6 +1104,8 @@ class Pet:
 
     def render(self):
         now = time.monotonic()
+        if self.grounded() and self.state not in ("drag", "fall"):
+            self.y = float(self.floor())
         pose = self.pose()
         if getattr(self.skin, "LIVE", False):                 # 흐르는 형태: 미리 그려 둔 그림 없이 매번 새로 그린다
             pos = (int(self.x), int(self.y))
@@ -1041,6 +1116,8 @@ class Pet:
                 look = tuple(self.look_now) if pose in ("idle", "hover") else (0, 0)
                 data = self.skin.frame(pose, now, look, self.roll, self.vx / (30.0 * self.px), self.w, self.h,
                                        self.vy / (107.0 * self.px))
+                if self.skin_name in OWN and len(data) != self.w * self.h * 4:
+                    raise ValueError("그림 크기가 창과 다르다")
                 layered_update(self.hwnd, pos[0], pos[1], self.w, self.h, data)
                 self._shown_key = "live"
             elif moved:
@@ -1120,6 +1197,8 @@ class Pet:
         if name in SKINS and name != self.skin_name:
             self.skin_name, self.skin = name, SKINS[name]
             self.roll = 0.0
+            if self.grounded() and self.state == "hop":
+                self.set_state("idle", 2)
             self.cfg["character"] = name
             save_config(self.cfg)
             self._shown_key = None
@@ -1133,13 +1212,31 @@ class Pet:
     def floor(self):
         return self.work[3] - self.h
 
+    def grounded(self):
+        """바닥에서 뜨지 않는 모양인지."""
+        return getattr(self.skin, "GROUNDED", False)
+
+    def drop_own(self):
+        """쓰던 개인용 모양에서 오류가 나면 목록에서 빼고 기본 모양으로 바꾼다. 설정은 그대로 둔다. 바꿨으면 True."""
+        if self.skin_name not in OWN:
+            return False
+        log_error(f"내 캐릭터에서 오류가 나 기본 모양으로 바꿈: {self.skin_name}")
+        OWN.pop(self.skin_name)
+        SKINS.pop(self.skin_name, None)
+        self.skin_name = next(iter(SKINS))
+        self.skin = SKINS[self.skin_name]
+        self.roll, self._shown_key, self.next_live = 0.0, None, 0.0
+        if hasattr(self, "var_skin"):
+            self.var_skin.set(self.skin_name)
+        return True
+
     def set_state(self, state, secs=0.0):
         if state == "hop":                         # 뛰기 전에 먼저 움츠린다
             if self.state in ("hop", "cheer"):
                 return
-            if getattr(self.skin, "HAPPY", 0):     # 떠다니는 캐릭터는 창이 뛰는 대신 제 동작으로 기뻐한다
+            if getattr(self.skin, "HAPPY", 0) or self.grounded():     # 떠다니거나 바닥에 선 캐릭터는 창이 뛰는 대신 제 동작으로 기뻐한다
                 self.state, self.t0 = "cheer", time.monotonic()
-                self.until = self.t0 + self.skin.HAPPY
+                self.until = self.t0 + (getattr(self.skin, "HAPPY", 0) or 1.6)
                 return
             self.hop_phase = "crouch"
             self.impact(0.55)
@@ -1166,7 +1263,7 @@ class Pet:
         except Exception:
             import traceback
             self.errors = getattr(self, "errors", 0) + 1
-            if self.errors <= 20:                 # 창 없이 돌 때도 원인을 찾을 수 있게 남긴다(끝없이 쌓이지는 않게)
+            if not self.drop_own() and self.errors <= 20:                 # 창 없이 돌 때도 원인을 찾을 수 있게 남긴다(끝없이 쌓이지는 않게)
                 try:
                     with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
                         f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}\n{traceback.format_exc()}\n")
@@ -1201,6 +1298,8 @@ class Pet:
         if st == "drag":
             return
         if st == "fall":                            # 던져진 대로 날아가다 바닥에 닿으면 눌렸다가 한 번 튄다
+            if self.grounded():                     # 위로 던져도 더 올라가지 않고, 닿으면 튀거나 미끄러지지 않는다
+                self.vy = max(0.0, self.vy)
             self.vy += g * dt
             self.y += self.vy * dt
             self.move_x(self.vx * dt, rpx, rolls, 0.4)
@@ -1208,11 +1307,13 @@ class Pet:
                 self.y = self.floor()
                 hit = self.vy / (107.0 * self.px)   # 1 = 제자리 뛰기만큼의 세기
                 self.impact(min(1.4, hit))
-                if hit > 0.75:
+                if hit > 0.75 and not self.grounded():
                     self.vy = -self.vy * 0.33
                     self.vx *= 0.8
                 else:
                     self.vy = 0.0
+                    if self.grounded():
+                        self.vx = self.next_live = 0.0     # 바닥에 선 그림을 바로 그린다
                     self.set_state("work" if self.job is not None or self.asking else "idle", 1.5)
                     self.save_pos()
             return
@@ -1243,7 +1344,14 @@ class Pet:
             lo, hi = self.walk_range()
             self.target = min(max(self.target, lo), hi)   # 정해 둔 범위 밖을 향해 걷지 않게
             d = self.target - self.x
-            vmax, acc, dec = 30.0 * self.px, 42.0 * self.px, 34.0 * self.px
+            if hasattr(self.skin, "walk"):          # 걸음에 맞춰 스스로 나아가는 모양
+                step, done = self.skin.walk(d, dt, self.w)
+                self.vx = 0.0
+                self.move_x(step, rpx, rolls)
+                if done:
+                    self.set_state("idle", random.uniform(8, 20))
+                return
+            vmax, acc, dec = float(getattr(self.skin, "WALK_SPEED", 30.0)) * self.px, 42.0 * self.px, 34.0 * self.px
             want = math.copysign(min(vmax, math.sqrt(2 * dec * abs(d))), d)
             dv = want - self.vx
             self.vx += math.copysign(min(abs(dv), acc * dt * (2.2 if dv * self.vx < 0 else 1)), dv)
@@ -1255,6 +1363,9 @@ class Pet:
             else:
                 self.move_x(step, rpx, rolls)
             return
+        if hasattr(self.skin, "settle"):            # 걷다 멈췄으면 떼던 발을 마저 딛는다
+            self.vx = 0.0
+            self.move_x(self.skin.settle(dt, self.w), rpx, rolls)
         if self.vx:                                 # 던져졌거나 밀린 뒤: 바닥 마찰로 서서히 멈춘다
             self.move_x(self.vx * dt, rpx, rolls, 0.45)
             drag = (26.0 * self.px + abs(self.vx) * 0.9) * dt
@@ -1622,7 +1733,7 @@ class Pet:
             self.pending.append(s)
             return
         if self.state in ("idle", "walk", "sleep"):
-            self.set_state("alert", 1.6)
+            self.set_state("alert", getattr(self.skin, "ALERT", 1.6))
         self.bubble.clear()
         self.panel = "alert"
         self.text(self.bubble.body, s, wrap=340).pack(anchor="w")
