@@ -86,12 +86,13 @@ def restart(pid, watch=20):
     eid, exe = env_id(), python()
     if exe:
         try:
-            selfupdate.launch(exe).wait(watch)
+            if selfupdate.launch(exe).wait(watch) == 0:
+                return                              # 오류 없이 꺼졌다: 직접 끄신 것이니 그대로 둔다
         except subprocess.TimeoutExpired:
             return                                  # 잘 켜졌다
         except OSError:
             pass
-        with open(BAD, "a", encoding="utf-8") as f:  # 켜지자마자 꺼졌다
+        with open(BAD, "a", encoding="utf-8") as f:  # 켜지자마자 오류로 꺼졌다
             f.write(eid + "\n")
     selfupdate.launch()
 

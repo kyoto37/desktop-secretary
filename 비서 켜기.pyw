@@ -15,3 +15,4 @@ try:
 except Exception:
     with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
         f.write(traceback.format_exc() + "\n")
+    sys.exit(1)                                              # 오류로 꺼졌음을 envsync가 알 수 있게
