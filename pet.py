@@ -40,8 +40,12 @@ try:                                                     # 그림을 휘어 움�
     from skin_puppet import SKINS as PUPPETS
 except Exception:                                        # numpy나 cv2가 없으면 숨결 계열로 켜진다
     PUPPETS = {}
+try:                                                     # 바닥을 딛고 걷는 모아
+    from skin_moa import SKINS as MOA
+except Exception:
+    MOA = {}
 RETIRED = {"slime", "scifi", "swarm", "gpt_ratchet", "gpt_tideling", "gem_astrolabe", "gem_slime", "optic_jelly"}   # 메뉴에서 뺀 모양
-SKINS = {**PUPPETS, **{k: v for k, v in skin_variants.SKINS.items() if not PUPPETS or k not in RETIRED}}      # 캐릭터 모양. 첫 번째가 기본
+SKINS = {**PUPPETS, **{k: v for k, v in skin_variants.SKINS.items() if not PUPPETS or k not in RETIRED}, **MOA}      # 캐릭터 모양. 첫 번째가 기본
 LAUNCHER = "비서 켜기.pyw"
 
 # ---------------------------------------------------------------- Windows 도구
@@ -1031,6 +1035,8 @@ class Pet:
 
     def render(self):
         now = time.monotonic()
+        if self.grounded() and self.state not in ("drag", "fall"):    # 들어 올려졌거나 내려앉는 중이 아니면 무조건 바닥에 선다
+            self.y = float(self.floor())
         pose = self.pose()
         if getattr(self.skin, "LIVE", False):                 # 흐르는 형태: 미리 그려 둔 그림 없이 매번 새로 그린다
             pos = (int(self.x), int(self.y))
@@ -1120,6 +1126,8 @@ class Pet:
         if name in SKINS and name != self.skin_name:
             self.skin_name, self.skin = name, SKINS[name]
             self.roll = 0.0
+            if self.grounded() and self.state == "hop":
+                self.set_state("idle", 2)
             self.cfg["character"] = name
             save_config(self.cfg)
             self._shown_key = None
@@ -1132,6 +1140,10 @@ class Pet:
 
     def floor(self):
         return self.work[3] - self.h
+
+    def grounded(self):
+        """바닥에서 뜨지 않는 캐릭터(모아)인지."""
+        return getattr(self.skin, "GROUNDED", False)
 
     def set_state(self, state, secs=0.0):
         if state == "hop":                         # 뛰기 전에 먼저 움츠린다
@@ -1201,6 +1213,8 @@ class Pet:
         if st == "drag":
             return
         if st == "fall":                            # 던져진 대로 날아가다 바닥에 닿으면 눌렸다가 한 번 튄다
+            if self.grounded():                     # 모아는 위로 던져도 더 올라가지 않고, 닿으면 튀거나 미끄러지지 않는다
+                self.vy = max(0.0, self.vy)
             self.vy += g * dt
             self.y += self.vy * dt
             self.move_x(self.vx * dt, rpx, rolls, 0.4)
@@ -1208,11 +1222,13 @@ class Pet:
                 self.y = self.floor()
                 hit = self.vy / (107.0 * self.px)   # 1 = 제자리 뛰기만큼의 세기
                 self.impact(min(1.4, hit))
-                if hit > 0.75:
+                if hit > 0.75 and not self.grounded():
                     self.vy = -self.vy * 0.33
                     self.vx *= 0.8
                 else:
                     self.vy = 0.0
+                    if self.grounded():
+                        self.vx = self.next_live = 0.0     # 바닥에 선 그림을 바로 그린다
                     self.set_state("work" if self.job is not None or self.asking else "idle", 1.5)
                     self.save_pos()
             return
@@ -1243,6 +1259,13 @@ class Pet:
             lo, hi = self.walk_range()
             self.target = min(max(self.target, lo), hi)   # 정해 둔 범위 밖을 향해 걷지 않게
             d = self.target - self.x
+            if self.grounded():                     # 발걸음에 맞춰 나아가 발이 미끄러지지 않는다
+                step, done = self.skin.walk(d, dt, self.w)
+                self.vx = 0.0
+                self.move_x(step, rpx, rolls)
+                if done:
+                    self.set_state("idle", random.uniform(8, 20))
+                return
             vmax, acc, dec = 30.0 * self.px, 42.0 * self.px, 34.0 * self.px
             want = math.copysign(min(vmax, math.sqrt(2 * dec * abs(d))), d)
             dv = want - self.vx
@@ -1255,6 +1278,9 @@ class Pet:
             else:
                 self.move_x(step, rpx, rolls)
             return
+        if self.grounded():                         # 걷다 멈췄으면 떼던 발을 마저 딛는다
+            self.vx = 0.0
+            self.move_x(self.skin.settle(dt, self.w), rpx, rolls)
         if self.vx:                                 # 던져졌거나 밀린 뒤: 바닥 마찰로 서서히 멈춘다
             self.move_x(self.vx * dt, rpx, rolls, 0.45)
             drag = (26.0 * self.px + abs(self.vx) * 0.9) * dt
@@ -1622,7 +1648,7 @@ class Pet:
             self.pending.append(s)
             return
         if self.state in ("idle", "walk", "sleep"):
-            self.set_state("alert", 1.6)
+            self.set_state("alert", getattr(self.skin, "ALERT", 1.6))
         self.bubble.clear()
         self.panel = "alert"
         self.text(self.bubble.body, s, wrap=340).pack(anchor="w")
