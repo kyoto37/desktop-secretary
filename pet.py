@@ -29,6 +29,7 @@ from tkinter import font as tkfont
 from PIL import Image, ImageChops, ImageTk
 
 import art
+import envsync
 import helpers
 import skin_variants
 import selfupdate
@@ -949,6 +950,7 @@ class Pet:
         self.next_self = now + 120     # 비서 새 버전 확인
         self.self_busy = False
         self.self_ready = None         # 받아 둔 새 버전. 쉬는 틈에 바꾼다
+        self.env_ready = False         # 전용 파이썬을 받아 두었다. 쉬는 틈에 그것으로 다시 켠다
         self.self_now = False          # 직접 확인을 시키셨으면 틈을 기다리지 않는다
         self.reminded_on = None
         self.folders_busy = False
@@ -2630,6 +2632,11 @@ class Pet:
             selfupdate.start_restart(pythonw())
             self.quit()
             return
+        if self.env_ready and self.can_restart():
+            self.env_ready = False
+            envsync.start_restart(pythonw())
+            self.quit()
+            return
         if now >= self.next_remind:
             self.next_remind = now + 6 * 3600
             self.remind()
@@ -2655,9 +2662,24 @@ class Pet:
 
         def work():
             try:
-                self.q.put(("self", asked, selfupdate.prepare(), None))
+                ver = selfupdate.prepare()
             except Exception as e:
                 self.q.put(("self", asked, None, e))
+                return
+            self.q.put(("self", asked, ver, None))
+            if ver:
+                return                                   # 새 버전부터 바꾸고, 전용 파이썬은 다시 켜진 뒤에 본다
+            try:
+                if envsync.prepare():
+                    self.env_ready = True
+                else:
+                    envsync.settle(os.path.join(HERE, LAUNCHER))
+            except Exception as e:
+                try:
+                    with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
+                        f.write(f"{dt.datetime.now():%m-%d %H:%M:%S} 전용 파이썬 준비 실패: {e}\n")
+                except OSError:
+                    pass
 
         threading.Thread(target=work, daemon=True).start()
 

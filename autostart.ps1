@@ -17,7 +17,9 @@ if ($Remove) {
 $launcher = Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.pyw | Select-Object -First 1
 if (-not $launcher) { throw "launcher (.pyw) not found in $PSScriptRoot" }
 
-$exe = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
+# Prefer the pinned private Python (.runtime), then an older .venv, then whatever python is on PATH.
+$own = & (Join-Path $PSScriptRoot 'Environment.ps1') -PathOnly
+$exe = if ($own) { Join-Path $own 'python.exe' } else { Join-Path $PSScriptRoot '.venv\Scripts\python.exe' }
 if (-not (Test-Path -LiteralPath $exe)) { $exe = & python -c "import sys; print(sys.executable)" }
 $pyw = Join-Path (Split-Path $exe) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $pyw)) { $pyw = $exe }
