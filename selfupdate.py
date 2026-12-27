@@ -111,6 +111,35 @@ def take_result():
         return None
 
 
+def listed(folder):
+    with open(os.path.join(folder, "version.json"), encoding="utf-8") as f:
+        return json.load(f)["files"]
+
+
+def tidy():
+    """앞 버전에는 있었지만 지금 버전에서 빠진 파일을 '이전 버전' 폴더로 옮긴다. 비서가 잘 켜진 뒤에 부른다.
+    직접 고치셨거나 개인 파일이면 그대로 둔다. 옮긴 이름을 돌려준다."""
+    try:
+        old, new = listed(OLD), listed(HERE)
+    except (OSError, ValueError, KeyError):
+        return []
+    moved = []
+    for n, digest in old.items():
+        src, dst = os.path.join(HERE, n), os.path.join(OLD, n)
+        if n in new or not safe_name(n):
+            continue
+        try:
+            with open(src, "rb") as f:
+                if sha(f.read()) != digest:
+                    continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(src, dst)
+            moved.append(n)
+        except OSError:
+            pass
+    return moved
+
+
 # ---------------------------------------------------------------- 따로 도는 부분
 def wait_exit(pid, secs=60):
     if os.name != "nt":
