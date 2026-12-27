@@ -2,7 +2,7 @@
 """바탕화면 비서. 작업 표시줄 위를 돌아다니고, 누르면 질문창이 나온다.
 - 모양은 skin_puppet.py의 해파리(기본)와 떠다니는 망토. skin_variants.py에 더한 모양도 메뉴에 나온다.
 - AI 사용량: 사용량 위젯 폴더의 usage_app.py 함수를 그대로 불러 읽는다(위젯 폴더에는 쓰지 않는다).
-- PC 정리·점검: 관리 프로그램 PCMaintenance.ps1을 실행하고, 만들어진 보고서를 읽어 알려 준다.
+- PC 정리·점검: 같은 폴더의 PCMaintenance.ps1을 실행하고, 만들어진 보고서를 읽어 알려 준다.
 - 전체화면 프로그램이 앞에 있으면 자동으로 숨는다.
 외부로 보내는 것은 없다."""
 import collections
@@ -293,7 +293,6 @@ def pythonw():
 DEFAULTS = {
     "character": "jelly",             # 캐릭터 모양: jelly(해파리), cloak(떠다니는 망토)
     "adaptive_color": True,           # 숨결의 색을 주변 화면에 맞춰 바꾸기
-    "maintenance_dir": "",            # PCMaintenance.ps1이 있는 폴더
     "widget_dir": os.path.join(os.path.expanduser("~"), "사용량보기"),   # usage_app.py가 있는 폴더
     "report_dir": "",                 # 비우면 문서\PC관리 보고서
     "scale": 3,                       # 캐릭터 크기(정수 배)
@@ -381,7 +380,7 @@ class Bridge:
 
     # --- 경로 ---
     def script(self):
-        return os.path.join(self.cfg["maintenance_dir"] or HERE, "PCMaintenance.ps1")
+        return os.path.join(HERE, "PCMaintenance.ps1")
 
     def report_dir(self):
         return self.cfg["report_dir"] or os.path.join(documents_dir(), "PC관리 보고서")
@@ -615,8 +614,9 @@ class Bridge:
             return "'" + s.replace("'", "''") + "'"
 
         started = time.time()
-        cmd = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; & %s -NoToast -ReportDir %s -WidgetDir %s"
-               % (q(self.script()), q(self.report_dir()), q(self.cfg["widget_dir"])))
+        cmd = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; & %s -NoToast -ReportDir %s -WidgetDir %s -Python %s"
+               % (q(self.script()), q(self.report_dir()), q(self.cfg["widget_dir"]),
+                  q(os.path.join(os.path.dirname(sys.executable), "python.exe"))))
         if report_only:
             cmd += " -ReportOnly"
         p = subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
@@ -1600,7 +1600,6 @@ class Pet:
         s.add_separator()
         s.add_command(label="클로드 로그인 창 열기", command=self.open_login)
         s.add_command(label="사용량 자세히 (브라우저)", command=self.launch_detail)
-        s.add_command(label="관리 프로그램 폴더 지정…", command=self.pick_maintenance_dir)
         s.add_command(label="사용량 읽기 프로그램 폴더 지정…", command=self.pick_widget_dir)
         s.add_command(label="설정 파일 열기 (config.json)", command=lambda: os.startfile(CONFIG))
         m.add_cascade(label="설정", menu=s)
@@ -2537,7 +2536,7 @@ class Pet:
         if os.path.isfile(self.bridge.script()):
             return True
         self.bubble.hide()
-        self.alert("관리 프로그램(PCMaintenance.ps1)을 찾지 못했습니다.\n오른쪽 클릭 → 설정 → '관리 프로그램 폴더 지정'에서 위치를 알려 주세요.", force=True)
+        self.alert("점검 프로그램(PCMaintenance.ps1)이 비서 폴더에 없습니다.", force=True)
         return False
 
     def pick_updates(self, kind="All", rows=None):
@@ -2573,7 +2572,7 @@ class Pet:
         b = self.bubble
         b.clear()
         self.panel = "confirm"
-        self.text(b.body, "오래된 임시 파일(7일 넘은 것)을 지우고 PC를 점검합니다.\n1~몇 분 걸립니다. 진행할까요?").pack(anchor="w")
+        self.text(b.body, "7일 넘은 임시 파일과 90일 넘은 점검 보고서를 지우고\nPC를 점검합니다.\n1~몇 분 걸립니다. 진행할까요?").pack(anchor="w")
         self.button_row([("예, 진행합니다", lambda: self.start_maint(False), True), ("아니요", b.hide)])
         b.show(True)
 
@@ -2832,19 +2831,6 @@ class Pet:
                 self.show_pending()
             else:
                 self.say("방해 금지를 풀었습니다.", 3)
-
-    def pick_maintenance_dir(self):
-        d = filedialog.askdirectory(title="PCMaintenance.ps1이 있는 폴더를 골라 주세요",
-                                    initialdir=self.cfg["maintenance_dir"] or HERE)
-        if not d:
-            return
-        d = os.path.normpath(d)
-        if not os.path.isfile(os.path.join(d, "PCMaintenance.ps1")):
-            self.alert("그 폴더에는 PCMaintenance.ps1이 없습니다.", force=True)
-            return
-        self.cfg["maintenance_dir"] = d
-        save_config(self.cfg)
-        self.say("관리 프로그램 위치를 기억했습니다.", 4)
 
     def pick_widget_dir(self):
         d = filedialog.askdirectory(title="usage_app.py가 있는 폴더를 골라 주세요",
