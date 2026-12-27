@@ -1746,7 +1746,7 @@ class Pet:
              "오늘의 브리핑이나 디스크 남은 공간을 보여 달라 → [[브리핑]] / "
              "Windows나 드라이버를 업데이트해 달라 → [[업데이트]]. "
              "이 일들에 대해 묻기만 하는 질문에는 표시를 쓰지 말고 평소처럼 답하세요. "
-             f"지금은 {dt.datetime.now():%Y-%m-%d %H:%M}입니다.")
+             f"지금은 {dt.datetime.now():%Y-%m-%d %H:%M}({WEEKDAYS[dt.datetime.now().weekday()]}요일)입니다.")
         last = self.bridge.latest_report()
         if last:
             warns, _ = self.bridge.parse_report(last)
