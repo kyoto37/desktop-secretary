@@ -151,14 +151,14 @@ class Puppet(Base):
         s.fx(out,w,h,*sc);s.c,s.src,s.N=c0,src0,N0;return cv2.resize(out,(W,H),interpolation=cv2.INTER_AREA)
 
 class PuppetSkin:
-    LIVE=True;HOVER=True;ROLLS=False
+    HOVER=True
     def __init__(s,key,name,label,happy,top_y):
         s.key_,s.NAME,s.LABEL,s.HAPPY,s.top_y=key,name,label,happy,top_y;s.p=None;s.last=0.;s.face=1
     def impact(s,strength,side=False):
         if s.p:s.p.hit,s.p.ht=strength,0.
-    def fps(s,pose):return 15 if pose=='sleep' and s.p and s.p.pt>1.5 else 24 if pose in('idle','hover') else 30
+    def fps(s,pose):return 15 if pose=='sleep' and s.p and s.p.pt>1.5 else 21 if pose in('idle','hover') else 30
     def top(s,w,h):return int(h-(FLOOR-s.top_y)*w/256.)
-    def frame(s,pose,now,look,roll,speed,w,h,vy=0.):
+    def frame(s,pose,now,look,speed,w,h):
         if s.p is None:s.p=Puppet(s.key_)                       # 고른 캐릭터의 그림만 읽는다
         dt=min(.1,max(0.,now-s.last));s.last=now
         if pose=='walk' and abs(speed)>.05:s.face=1 if speed<0 else -1
