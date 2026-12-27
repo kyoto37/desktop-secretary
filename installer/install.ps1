@@ -8,7 +8,8 @@ trap {
     Write-Host '이 창의 글을 Claude에게 보여 주시면 고쳐 드립니다.'
     exit 1
 }
-$src = Join-Path $PSScriptRoot 'app'
+$src = Join-Path $PSScriptRoot 'app'                  # 설치.zip으로 받은 것
+$repo = Split-Path $PSScriptRoot                       # GitHub에서 저장소를 통째로 받은 것
 
 function Step($t) { Write-Host ''; Write-Host "▶ $t" -ForegroundColor Cyan }
 
@@ -26,7 +27,8 @@ function Find-Claude {
 }
 
 Write-Host '데스크톱 비서를 설치합니다. 몇 분 걸릴 수 있습니다.'
-if (-not (Test-Path -LiteralPath (Join-Path $src 'pet.py'))) { throw '압축을 먼저 풀어 주세요. app 폴더가 보이지 않습니다.' }
+$packed = Test-Path -LiteralPath (Join-Path $src 'pet.py')
+if (-not $packed -and -not (Test-Path -LiteralPath (Join-Path $repo 'version.json'))) { throw '압축을 먼저 풀어 주세요. 비서 파일이 보이지 않습니다.' }
 
 Step "비서 파일 넣기: $Target"
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" -ErrorAction SilentlyContinue |
@@ -34,8 +36,18 @@ Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" -ErrorAction Silently
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }      # 이 폴더에서 켜 둔 비서만 끈다
 New-Item -ItemType Directory -Force -Path $Target | Out-Null
 $keep = Test-Path -LiteralPath (Join-Path $Target 'config.json')
-Get-ChildItem -LiteralPath $src | Where-Object { -not ($keep -and $_.Name -eq 'config.json') } |
-    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force }
+if ($packed) {
+    Get-ChildItem -LiteralPath $src | Where-Object { -not ($keep -and $_.Name -eq 'config.json') } |
+        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force }
+} else {
+    $list = (Get-Content -LiteralPath (Join-Path $repo 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json).files.PSObject.Properties.Name
+    foreach ($n in @($list) + 'version.json') {
+        $to = Join-Path $Target $n
+        New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repo $n) -Destination $to -Force
+    }
+    if (-not $keep) { Copy-Item -LiteralPath (Join-Path $repo 'config.example.json') -Destination (Join-Path $Target 'config.json') }
+}
 
 $old = Join-Path $Target 'DriverUpdate.ps1'      # 앞 판에만 있던 파일. 고르는 창(update_ui.py)으로 바뀌었다
 if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old }
