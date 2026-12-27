@@ -2,6 +2,7 @@
 """비서를 어느 PC에서나 같은 파이썬과 부품으로 돌리는 부분.
 버전은 Environment.ps1 한 곳에 적혀 있고, 그대로 받은 것이 .runtime 폴더에 들어간다. PC에 깔린 파이썬은 건드리지 않는다.
 전용 파이썬으로 바꾼 뒤 비서가 바로 꺼지면 앞의 파이썬으로 되돌리고, 그 환경은 다시 쓰지 않는다."""
+import glob
 import os
 import re
 import shutil
@@ -18,6 +19,8 @@ ROOT = os.path.join(HERE, ".runtime")
 BAD = os.path.join(ROOT, "bad.txt")
 STAY = "DESKTOP_SECRETARY_STAY"             # 이 값이 있으면 지금 파이썬 그대로 켠다(바꾼 뒤 지켜보는 동안)
 HIDDEN = 0x08000000 if os.name == "nt" else 0
+# 전용 파이썬에 딸려 오지만 비서가 쓰지 않는 것: 설명서, 편집기, 부품 설치·개발용 도구(약 83MB)
+EXTRA = ("Doc", "include", "libs", "Lib/test", "Lib/idlelib", "Lib/ensurepip", "Lib/site-packages/pip", "Lib/site-packages/pip-*.dist-info")
 
 
 def env_id():
@@ -108,8 +111,15 @@ foreach($d in 'Startup','Desktop','Programs'){
 }"""
 
 
+def slim(folder):
+    """전용 파이썬에서 안 쓰는 부분(EXTRA)을 지운다. 필요하면 Environment.ps1이 언제든 다시 받을 수 있는 것들이다."""
+    for pattern in EXTRA:
+        for path in glob.glob(os.path.join(glob.escape(folder), *pattern.split("/"))):
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def settle(launcher):
-    """전용 파이썬으로 잘 돌고 있을 때 부른다. 바로가기를 맞추고, 더는 안 쓰는 옛 전용 파이썬을 치운다."""
+    """전용 파이썬으로 잘 돌고 있을 때 부른다. 바로가기를 맞추고, 옛 전용 파이썬과 안 쓰는 부분을 치운다."""
     exe = python()
     if exe is None or not using(exe):
         return
@@ -122,6 +132,7 @@ def settle(launcher):
     for n in os.listdir(ROOT):
         if n.startswith("py") and n != keep:
             shutil.rmtree(os.path.join(ROOT, n), ignore_errors=True)
+    slim(os.path.join(ROOT, keep))
 
 
 if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--restart":

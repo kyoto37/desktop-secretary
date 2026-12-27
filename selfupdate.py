@@ -116,13 +116,29 @@ def listed(folder):
         return json.load(f)["files"]
 
 
+def drop_stale_cache():
+    """원본 .py가 없어졌거나 다른 파이썬이 남긴 __pycache__ 파일을 지운다."""
+    folder = os.path.join(HERE, "__pycache__")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for n in names:
+        parts = n.split(".")                        # 예: pet.cpython-315.pyc
+        if n.endswith(".pyc") and (parts[1] != sys.implementation.cache_tag or not os.path.exists(os.path.join(HERE, parts[0] + ".py"))):
+            try:
+                os.remove(os.path.join(folder, n))
+            except OSError:
+                pass
+
+
 def tidy():
     """앞 버전에는 있었지만 지금 버전에서 빠진 파일을 '이전 버전' 폴더로 옮긴다. 비서가 잘 켜진 뒤에 부른다.
     직접 고치셨거나 개인 파일이면 그대로 둔다. 옮긴 이름을 돌려준다."""
     try:
         old, new = listed(OLD), listed(HERE)
     except (OSError, ValueError, KeyError):
-        return []
+        old, new = {}, {}
     moved = []
     for n, digest in old.items():
         src, dst = os.path.join(HERE, n), os.path.join(OLD, n)
@@ -137,6 +153,7 @@ def tidy():
             moved.append(n)
         except OSError:
             pass
+    drop_stale_cache()
     return moved
 
 
