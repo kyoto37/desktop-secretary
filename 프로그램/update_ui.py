@@ -10,7 +10,8 @@ import threading
 import time
 import tkinter as tk
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+CODE = os.path.dirname(os.path.abspath(__file__))        # 프로그램 폴더
+HERE = os.path.dirname(CODE)                             # 비서 폴더(설정·기록이 있는 곳)
 WORK = os.path.join(HERE, "업데이트")
 LIST = os.path.join(WORK, "목록.json")
 LOG = os.path.join(WORK, "진행.jsonl")
@@ -39,7 +40,7 @@ def find_updates(fresh=False):
     except OSError:
         pass
     subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                    os.path.join(HERE, "UpdateList.ps1"), "-Out", LIST],
+                    os.path.join(CODE, "UpdateList.ps1"), "-Out", LIST],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    timeout=900, creationflags=0x08000000)
     if not os.path.isfile(LIST):
@@ -323,7 +324,7 @@ class UpdateWindow:
         os.makedirs(WORK, exist_ok=True)
         open(LOG, "w").close()
         args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
-                os.path.join(HERE, "UpdateInstall.ps1"), "-Ids", ",".join(ids), "-Log", LOG]
+                os.path.join(CODE, "UpdateInstall.ps1"), "-Ids", ",".join(ids), "-Log", LOG]
         if not restore:
             args.append("-NoRestore")
 

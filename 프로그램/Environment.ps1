@@ -21,7 +21,7 @@ $Parts = @(
        Sha = 'ab505983b1c1e21e89b5c43bf59cccc805b8aa7981f4385a17812efa63ceccb9' }
 )
 
-$root = Join-Path $PSScriptRoot '.runtime'
+$root = Join-Path (Split-Path $PSScriptRoot) '.runtime'          # 비서 폴더 바로 아래
 $dest = Join-Path $root $EnvId
 if (Test-Path -LiteralPath (Join-Path $dest 'pythonw.exe')) { return $dest }      # 다 만든 뒤에만 이 이름이 된다
 if ($PathOnly) { return }

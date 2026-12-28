@@ -27,7 +27,7 @@ function Find-Claude {
 }
 
 Write-Host '데스크톱 비서를 설치합니다. 몇 분 걸릴 수 있습니다.'
-$packed = Test-Path -LiteralPath (Join-Path $src 'pet.py')
+$packed = Test-Path -LiteralPath (Join-Path $src '프로그램\pet.py')
 if (-not $packed -and -not (Test-Path -LiteralPath (Join-Path $repo 'version.json'))) { throw '압축을 먼저 풀어 주세요. 비서 파일이 보이지 않습니다.' }
 
 Step "비서 파일 넣기: $Target"
@@ -35,13 +35,14 @@ Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" -ErrorAction Silently
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Target + '\') } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }      # 이 폴더에서 켜 둔 비서만 끈다
 New-Item -ItemType Directory -Force -Path $Target | Out-Null
+$names = { param($dir) try { @((Get-Content -LiteralPath (Join-Path $dir 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json).files.PSObject.Properties.Name) } catch { @() } }
+$before = & $names $Target                             # 앞 판의 파일 목록
 $keep = Test-Path -LiteralPath (Join-Path $Target 'config.json')
 if ($packed) {
     Get-ChildItem -LiteralPath $src | Where-Object { -not ($keep -and $_.Name -eq 'config.json') } |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force }
 } else {
-    $list = (Get-Content -LiteralPath (Join-Path $repo 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json).files.PSObject.Properties.Name
-    foreach ($n in @($list) + 'version.json') {
+    foreach ($n in @(& $names $repo) + 'version.json') {
         $to = Join-Path $Target $n
         New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
         Copy-Item -LiteralPath (Join-Path $repo $n) -Destination $to -Force
@@ -49,13 +50,16 @@ if ($packed) {
     if (-not $keep) { Copy-Item -LiteralPath (Join-Path $repo 'config.example.json') -Destination (Join-Path $Target 'config.json') }
 }
 
-$old = Join-Path $Target 'DriverUpdate.ps1'      # 앞 판에만 있던 파일. 고르는 창(update_ui.py)으로 바뀌었다
-if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old }
+$now = & $names $Target
+foreach ($n in @($before | Where-Object { $_ -notin $now }) + 'DriverUpdate.ps1') {      # 앞 판에만 있던 파일은 치운다
+    $old = Join-Path $Target $n
+    if ($n -match '\.(py|pyw|ps1|npy|png)$' -and $n -notmatch '\.\.' -and (Test-Path -LiteralPath $old)) { Remove-Item -LiteralPath $old }
+}
 
 Step '비서 전용 파이썬과 부품 받기 (몇 분 걸립니다)'
-$own = & (Join-Path $Target 'Environment.ps1')
+$own = & (Join-Path $Target '프로그램\Environment.ps1')
 Push-Location $Target
-try { & (Join-Path $own 'python.exe') -c "import sys; sys.path.insert(0, '.'); import tkinter, pet; assert 'jelly' in pet.SKINS" } finally { Pop-Location }
+try { & (Join-Path $own 'python.exe') -c "import sys; sys.path.insert(0, '프로그램'); import tkinter, pet; assert 'jelly' in pet.SKINS" } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw '비서를 불러오지 못했습니다. 위에 나온 글을 Claude에게 보여 주세요.' }
 
 Step 'Claude Code 확인 (질문 답변과 어제의 소식에 씁니다)'
@@ -70,7 +74,7 @@ if (-not $cl) {
 if ($cl) { Write-Host "  $cl" } else { Write-Host '  Claude Code 없이 계속합니다.' -ForegroundColor Yellow }
 
 Step '자동 실행 등록'
-& (Join-Path $Target 'autostart.ps1') | Out-Null
+& (Join-Path $Target '프로그램\autostart.ps1') | Out-Null
 $launcher = (Get-ChildItem -LiteralPath $Target -Filter *.pyw | Select-Object -First 1).FullName
 $pyw = Join-Path $own 'pythonw.exe'
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'AI 비서.lnk'))

@@ -12,9 +12,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def names():
-    top = [n for n in os.listdir(ROOT) if n.endswith((".py", ".pyw", ".ps1")) or n == "README.md"]
+    top = [n for n in os.listdir(ROOT) if n.endswith(".pyw") or n == "README.md"]
+    code = ["프로그램/" + n for n in os.listdir(os.path.join(ROOT, "프로그램")) if n.endswith((".py", ".ps1"))]
     art = ["캐릭터 그림/" + n for n in os.listdir(os.path.join(ROOT, "캐릭터 그림"))]
-    return sorted(top + art)
+    return sorted(top + code + art)
 
 
 def main(version, out=None):

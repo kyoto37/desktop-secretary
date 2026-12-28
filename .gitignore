@@ -4,6 +4,7 @@ config.json
 알림.json
 메모.txt
 error.log
+기록/
 닫힘기록.txt
 충돌기록.txt
 깜빡임기록.txt

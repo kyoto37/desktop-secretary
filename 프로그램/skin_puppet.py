@@ -4,7 +4,7 @@
 그림은 '캐릭터 그림' 폴더에 있다(투명도를 미리 곱한 320×320 RGBA)."""
 import math,os
 import numpy as np,cv2
-D=os.path.join(os.path.dirname(os.path.abspath(__file__)),'캐릭터 그림');cv2.setNumThreads(1);S=math.sin;TAU=math.tau
+D=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'캐릭터 그림');cv2.setNumThreads(1);S=math.sin;TAU=math.tau
 def ss(x,a,b): u=np.clip((x-a)/(b-a),0,1);return u*u*(3-2*u)
 CH={ # 눈 가운데, 눈 간격, 눈 반지름(가로, 세로), 눈 색, 화면에서의 크기, 몸 가운데
  'cloak':dict(eye=(.312,.293),gap=.047,r=(.0175,.037),col=(120,255,205),size=1.0,mid=(.44,.47)),

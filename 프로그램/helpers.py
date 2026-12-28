@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))      # 비서 폴더(이 파일은 그 안의 프로그램 폴더에 있다)
 
 
 # ---------------------------------------------------------------- 파일에 적어 두는 것
