@@ -176,5 +176,5 @@ def start(path):
 
 if __name__ == "__main__":          # 비서 없이 기록만 하기
     import sys
-    here = os.path.dirname(os.path.abspath(__file__))
-    FlickerLog(sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "깜빡임기록.txt"))._loop()
+    import selfupdate
+    FlickerLog(sys.argv[1] if len(sys.argv) > 1 else selfupdate.log_path("깜빡임기록.txt"))._loop()

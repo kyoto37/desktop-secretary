@@ -11,7 +11,7 @@ import random
 import cv2
 import numpy as np
 
-PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "캐릭터 그림", "moa.npy")
+PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "캐릭터 그림", "moa.npy")
 WANT = {"hover": "idle", "idle": "idle", "walk": "walk", "happy": "happy", "work": "work", "alert": "alert", "drag": "drag", "sleep": "sleep"}
 BLINK = {"idle": 0.75, "work": 0.6, "alert": 0.3, "drag": 0.4}      # 한 바퀴 도는 동안 눈을 깜빡일 확률
 SPEED = 0.34                                                       # 걷는 빠르기(1초에 창 너비의 몇 배). 한 걸음 폭과 맞춘 값

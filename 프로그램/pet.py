@@ -34,7 +34,8 @@ import helpers
 import selfupdate
 import update_ui
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+CODE = os.path.dirname(os.path.abspath(__file__))        # 프로그램 폴더
+HERE = os.path.dirname(CODE)                             # 비서 폴더(설정·기록이 있는 곳)
 CONFIG = os.path.join(HERE, "config.json")
 # numpy는 켜질 때 계산용 일꾼을 CPU 수만큼 만들며 메모리를 수백 MB 잡아 둔다. 비서의 작은 그림에는 하나면 된다.
 _threads = os.environ.get("OPENBLAS_NUM_THREADS")
@@ -382,7 +383,7 @@ class Bridge:
 
     # --- 경로 ---
     def script(self):
-        return os.path.join(HERE, "PCMaintenance.ps1")
+        return os.path.join(CODE, "PCMaintenance.ps1")
 
     def report_dir(self):
         return self.cfg["report_dir"] or os.path.join(documents_dir(), "PC관리 보고서")
@@ -502,7 +503,7 @@ class Bridge:
     def pc_info(self, kind):
         """PCInfo.ps1로 PC 정보 한 가지를 읽는다(읽기만 한다). 못 읽으면 그 까닭을 글로 돌려준다."""
         p = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                              "-File", os.path.join(HERE, "PCInfo.ps1"), "-Kind", PC_KINDS[kind]],
+                              "-File", os.path.join(CODE, "PCInfo.ps1"), "-Kind", PC_KINDS[kind]],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=0x08000000)
         with self._children_lock:
             self._children.add(p)
@@ -866,7 +867,7 @@ def close_log(panel, note=""):
     try:
         import traceback
         who = " < ".join(f.name for f in reversed(traceback.extract_stack()[:-2][-4:]))
-        path = os.path.join(HERE, "닫힘기록.txt")
+        path = selfupdate.log_path("닫힘기록.txt")
         with open(path, "a", encoding="utf-8") as f:     # 평소에는 덧붙이기만 하고
             f.write(f"{dt.datetime.now():%m-%d %H:%M:%S} {panel} {who} {note}\n")
         if os.path.getsize(path) > 64 * 1024:             # 파일이 커졌을 때만 최근 200줄로 줄인다
@@ -1032,7 +1033,7 @@ class Pet:
         if self.cfg.get("flicker_log", True):      # 터미널 창이 뜰 때마다 누가 띄웠는지 깜빡임기록.txt에 남긴다
             try:
                 import flicker_log
-                flicker_log.start(os.path.join(HERE, "깜빡임기록.txt"))
+                flicker_log.start(selfupdate.log_path("깜빡임기록.txt"))
             except Exception:
                 pass
 
@@ -1157,7 +1158,7 @@ class Pet:
             self.errors = getattr(self, "errors", 0) + 1
             if self.errors <= 20:                 # 창 없이 돌 때도 원인을 찾을 수 있게 남긴다(끝없이 쌓이지는 않게)
                 try:
-                    with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
+                    with open(selfupdate.log_path("error.log"), "a", encoding="utf-8") as f:
                         f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}\n{traceback.format_exc()}\n")
                 except OSError:
                     pass
@@ -2420,7 +2421,7 @@ class Pet:
         if os.path.isfile(self.bridge.script()):
             return True
         self.bubble.hide()
-        self.alert("점검 프로그램(PCMaintenance.ps1)이 비서 폴더에 없습니다.", force=True)
+        self.alert("점검 프로그램(PCMaintenance.ps1)이 프로그램 폴더에 없습니다.", force=True)
         return False
 
     def pick_updates(self, kind="All", rows=None):
@@ -2618,7 +2619,7 @@ class Pet:
                     envsync.settle(os.path.join(HERE, LAUNCHER))
             except Exception as e:
                 try:
-                    with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
+                    with open(selfupdate.log_path("error.log"), "a", encoding="utf-8") as f:
                         f.write(f"{dt.datetime.now():%m-%d %H:%M:%S} 전용 파이썬 준비 실패: {e}\n")
                 except OSError:
                     pass
@@ -2770,9 +2771,10 @@ def main():
     k32.CreateMutexW(None, False, "DesktopSecretaryDoto")
     if ctypes.get_last_error() == 183:      # 이미 켜져 있음
         return
+    selfupdate.gather_logs()
     # 프로그램이 통째로 죽을 때(파이썬 오류가 아니라 Windows 쪽에서 죽을 때)도 어디서 죽었는지 남긴다
     import faulthandler
-    crash = open(os.path.join(HERE, "충돌기록.txt"), "a", encoding="utf-8")
+    crash = open(selfupdate.log_path("충돌기록.txt"), "a", encoding="utf-8")
     crash.write(f"\n=== {dt.datetime.now():%m-%d %H:%M:%S} 켜짐 ===\n")
     crash.flush()
     faulthandler.enable(crash, all_threads=True)

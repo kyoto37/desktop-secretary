@@ -13,15 +13,41 @@ import time
 import urllib.parse
 import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+CODE = os.path.dirname(os.path.abspath(__file__))        # 프로그램 폴더
+HERE = os.path.dirname(CODE)                             # 비서 폴더(설정·기록이 있는 곳)
 REPO = "kyoto37/desktop-secretary"
 BASE = f"https://raw.githubusercontent.com/{REPO}/main/"
 WORK = os.path.join(HERE, "업데이트")
+LOGS = os.path.join(HERE, "기록")
 NEW, OLD = os.path.join(WORK, "새 버전"), os.path.join(WORK, "이전 버전")
 BAD, RESULT = os.path.join(WORK, "되돌린 버전.txt"), os.path.join(WORK, "결과.json")
 KEEP = {"config.json", "상태.json", "알림.json", "메모.txt"}      # 개인 파일. 목록에 있어도 바꾸지 않는다
 TYPES = (".py", ".pyw", ".ps1", ".md", ".npy", ".png")
 LIMIT = 30 * 1024 * 1024
+
+
+def log_path(name):
+    """기록 파일을 둘 자리. 기록 폴더가 없으면 만든다."""
+    os.makedirs(LOGS, exist_ok=True)
+    return os.path.join(LOGS, name)
+
+
+def gather_logs():
+    """예전 버전이 비서 폴더에 바로 남긴 기록을 기록 폴더로 옮긴다. 같은 이름이 이미 있으면 그 뒤에 붙인다."""
+    for name in ("error.log", "닫힘기록.txt", "충돌기록.txt", "깜빡임기록.txt"):
+        src = os.path.join(HERE, name)
+        if not os.path.isfile(src):
+            continue
+        try:
+            dst = log_path(name)
+            if os.path.exists(dst):
+                with open(src, "rb") as a, open(dst, "ab") as b:
+                    shutil.copyfileobj(a, b)
+                os.remove(src)
+            else:
+                os.replace(src, dst)
+        except OSError:                             # 다른 프로그램이 쓰는 중이면 다음에 켤 때 다시 한다
+            pass
 
 
 def version_key(v):
@@ -95,7 +121,7 @@ def prepare():
 
 def start_restart(python):
     """비서가 꺼지기를 기다렸다가 파일을 바꾸고 다시 켜는 프로그램을 띄운다. 부른 쪽은 바로 비서를 끄면 된다."""
-    subprocess.Popen([python, os.path.join(HERE, "selfupdate.py"), "--apply", str(os.getpid())], cwd=HERE,
+    subprocess.Popen([python, os.path.join(CODE, "selfupdate.py"), "--apply", str(os.getpid())], cwd=HERE,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      creationflags=0x08000000 if os.name == "nt" else 0)
 
@@ -118,18 +144,23 @@ def listed(folder):
 
 def drop_stale_cache():
     """원본 .py가 없어졌거나 다른 파이썬이 남긴 __pycache__ 파일을 지운다."""
-    folder = os.path.join(HERE, "__pycache__")
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return
-    for n in names:
-        parts = n.split(".")                        # 예: pet.cpython-315.pyc
-        if n.endswith(".pyc") and (parts[1] != sys.implementation.cache_tag or not os.path.exists(os.path.join(HERE, parts[0] + ".py"))):
-            try:
-                os.remove(os.path.join(folder, n))
-            except OSError:
-                pass
+    for home in (CODE, HERE):                       # 예전에는 프로그램이 비서 폴더에 바로 있었다
+        folder = os.path.join(home, "__pycache__")
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for n in names:
+            parts = n.split(".")                    # 예: pet.cpython-315.pyc
+            if n.endswith(".pyc") and (parts[1] != sys.implementation.cache_tag or not os.path.exists(os.path.join(home, parts[0] + ".py"))):
+                try:
+                    os.remove(os.path.join(folder, n))
+                except OSError:
+                    pass
+        try:
+            os.rmdir(folder)                        # 비었을 때만 지워진다
+        except OSError:
+            pass
 
 
 def tidy():
@@ -271,6 +302,6 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--apply":
         apply(int(sys.argv[2]))
     except Exception:
         import traceback
-        with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
+        with open(log_path("error.log"), "a", encoding="utf-8") as f:
             f.write(traceback.format_exc() + "\n")
         launch()

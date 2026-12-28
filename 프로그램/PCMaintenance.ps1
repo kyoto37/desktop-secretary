@@ -231,7 +231,7 @@ Step '드라이버와 Windows 업데이트 찾기 (1~3분)'
 Html '<section><h2>업데이트</h2>'
 try {
     # 비서가 이어서 띄우는 고르는 창도 이 파일을 읽는다(update_ui.py)
-    $file = Join-Path $PSScriptRoot '업데이트\목록.json'
+    $file = Join-Path (Split-Path $PSScriptRoot) '업데이트\목록.json'
     & (Join-Path $PSScriptRoot 'UpdateList.ps1') -Out $file
     $res = [IO.File]::ReadAllText($file) | ConvertFrom-Json
     if ($res.error) { throw $res.error }

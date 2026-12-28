@@ -9,12 +9,13 @@ import shutil
 import subprocess
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
+CODE = os.path.dirname(os.path.abspath(__file__))        # 프로그램 폴더
+HERE = os.path.dirname(CODE)                             # 비서 폴더(설정·기록이 있는 곳)
+if CODE not in sys.path:
+    sys.path.insert(0, CODE)
 import selfupdate  # noqa: E402
 
-SCRIPT = os.path.join(HERE, "Environment.ps1")
+SCRIPT = os.path.join(CODE, "Environment.ps1")
 ROOT = os.path.join(HERE, ".runtime")
 BAD = os.path.join(ROOT, "bad.txt")
 STAY = "DESKTOP_SECRETARY_STAY"             # 이 값이 있으면 지금 파이썬 그대로 켠다(바꾼 뒤 지켜보는 동안)
@@ -79,7 +80,7 @@ def prepare():
 
 def start_restart(old):
     """비서가 꺼지기를 기다렸다가 전용 파이썬으로 다시 켜는 프로그램을 띄운다. 부른 쪽은 바로 비서를 끄면 된다."""
-    subprocess.Popen([old, os.path.join(HERE, "envsync.py"), "--restart", str(os.getpid())], cwd=HERE,
+    subprocess.Popen([old, os.path.join(CODE, "envsync.py"), "--restart", str(os.getpid())], cwd=HERE,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN)
 
 
@@ -140,6 +141,6 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--restart":
         restart(int(sys.argv[2]))
     except Exception:
         import traceback
-        with open(os.path.join(HERE, "error.log"), "a", encoding="utf-8") as f:
+        with open(selfupdate.log_path("error.log"), "a", encoding="utf-8") as f:
             f.write(traceback.format_exc() + "\n")
         selfupdate.launch()
