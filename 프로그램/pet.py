@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """바탕화면 비서. 작업 표시줄 위를 돌아다니고, 누르면 질문창이 나온다.
 - 모양은 skin_puppet.py의 해파리(기본)와 떠다니는 망토, skin_moa.py의 모아.
-- AI 사용량: 사용량 위젯 폴더의 usage_app.py 함수를 그대로 불러 읽는다(위젯 폴더에는 쓰지 않는다).
+- AI 사용량: 같은 폴더의 usage_app.py 함수로 읽는다(그 PC에 남은 기록과 agy 명령만 읽는다).
 - PC 정리·점검: 같은 폴더의 PCMaintenance.ps1을 실행하고, 만들어진 보고서를 읽어 알려 준다.
 - 전체화면 프로그램이 앞에 있으면 자동으로 숨는다.
 외부로 보내는 것은 없다."""
@@ -11,7 +11,6 @@ import datetime as dt
 import glob
 import html as htmlmod
 import importlib
-import importlib.util
 import json
 import math
 import os
@@ -296,7 +295,6 @@ def pythonw():
 # ---------------------------------------------------------------- 설정
 DEFAULTS = {
     "character": "jelly",             # 캐릭터 모양: jelly(해파리), cloak(떠다니는 망토), moa(모아)
-    "widget_dir": os.path.join(os.path.expanduser("~"), "사용량보기"),   # usage_app.py가 있는 폴더
     "report_dir": "",                 # 비우면 문서\PC관리 보고서
     "scale": 3,                       # 캐릭터 크기(정수 배)
     "walk": True,                     # 돌아다니기
@@ -374,8 +372,6 @@ class Bridge:
 
     def __init__(self, cfg):
         self.cfg = cfg
-        self._ua = None
-        self._ua_dir = None
         self._usage_lock = threading.Lock()
         self.claude_sid = None      # 이어 가는 클로드 대화
         self._children = set()      # 지금 돌고 있는 클로드(비서를 끌 때 같이 끈다)
@@ -388,31 +384,16 @@ class Bridge:
     def report_dir(self):
         return self.cfg["report_dir"] or os.path.join(documents_dir(), "PC관리 보고서")
 
-    def widget_file(self, name):
-        return os.path.join(self.cfg["widget_dir"] or "?", name)
-
-    # --- AI 사용량 (위젯과 같은 함수) ---
-    def _usage_app(self):
-        path = self.widget_file("usage_app.py")
-        if not os.path.isfile(path):
-            raise FileNotFoundError(path)
-        if self._ua is None or self._ua_dir != path:
-            sys.dont_write_bytecode = True      # 위젯 폴더에 __pycache__를 만들지 않는다
-            spec = importlib.util.spec_from_file_location("usage_app", path)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            self._ua, self._ua_dir = mod, path
-        return self._ua
-
+    # --- AI 사용량 ---
     def read_usage(self):
         """[{name, used(%, 없으면 None), text}] 목록을 돌려준다. 실패한 AI는 그 줄에 사유를 적는다."""
         with self._usage_lock:
-            ua = self._usage_app()
+            import usage_app as ua
             rows = []
             try:
                 g = ua.gemini()
                 if "error" in g:
-                    rows.append({"name": "Gemini", "used": None, "text": "읽지 못했습니다"})
+                    rows.append({"name": "Gemini", "used": None, "text": "이 PC에 없습니다" if g.get("missing") else "읽지 못했습니다"})
                 else:
                     for r in g["rows"]:
                         mine = r["group"] == "Gemini"
@@ -425,7 +406,7 @@ class Bridge:
             try:
                 c = ua.codex()
                 if "error" in c:
-                    rows.append({"name": "ChatGPT", "used": None, "text": "기록이 없습니다"})
+                    rows.append({"name": "ChatGPT", "used": None, "text": "이 PC에 기록이 없습니다"})
                 else:
                     for r in c["rows"]:
                         rows.append({"name": "ChatGPT " + r["window"], "used": r["used"],
@@ -617,8 +598,8 @@ class Bridge:
             return "'" + s.replace("'", "''") + "'"
 
         started = time.time()
-        cmd = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; & %s -NoToast -ReportDir %s -WidgetDir %s -Python %s"
-               % (q(self.script()), q(self.report_dir()), q(self.cfg["widget_dir"]),
+        cmd = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; & %s -NoToast -ReportDir %s -Python %s"
+               % (q(self.script()), q(self.report_dir()),
                   q(os.path.join(os.path.dirname(sys.executable), "python.exe"))))
         if report_only:
             cmd += " -ReportOnly"
@@ -1485,7 +1466,6 @@ class Pet:
         s.add_separator()
         s.add_command(label="클로드 로그인 창 열기", command=self.open_login)
         s.add_command(label="사용량 자세히 (브라우저)", command=self.launch_detail)
-        s.add_command(label="사용량 읽기 프로그램 폴더 지정…", command=self.pick_widget_dir)
         s.add_command(label="설정 파일 열기 (config.json)", command=lambda: os.startfile(CONFIG))
         m.add_cascade(label="설정", menu=s)
         m.add_separator()
@@ -1934,10 +1914,6 @@ class Pet:
 
     # ------------------------------------------------------------ AI 사용량
     def show_usage(self):
-        if not os.path.isfile(self.bridge.widget_file("usage_app.py")):
-            self.bubble.hide()
-            self.alert("사용량 읽기 프로그램(usage_app.py)을 찾지 못했습니다.\n오른쪽 클릭 → 설정 → '사용량 읽기 프로그램 폴더 지정'에서 위치를 알려 주세요.", force=True)
-            return
         b = self.bubble
         b.clear()
         self.panel = "usage"
@@ -1999,7 +1975,8 @@ class Pet:
         self.header("AI 사용량", dt.datetime.now().strftime("%H:%M 기준"))
         self.usage_block(b.body, rows).pack(anchor="w")
         self.text(b.body, "고리는 한도를 쓴 비율, 아래 시간은 리셋까지 남은 시간입니다.\n"
-                          "ChatGPT는 마지막 codex 실행 때의 값, Claude는 한도 %가 아닌 토큰 수입니다.",
+                          "ChatGPT는 이 PC에서 마지막으로 codex를 쓴 때의 값,\n"
+                          "Claude는 한도 %가 아니라 이 PC에서 쓴 토큰 수입니다.",
                   self.small, SUB, wrap=440).pack(anchor="w", pady=(int(8 * s), 0))
         self.button_row([("새로 고침", self.show_usage), ("닫기", b.hide)], small=True)
         b.show(True)
@@ -2028,11 +2005,7 @@ class Pet:
             self.request_usage(self.usage_wait)
 
     def launch_detail(self):
-        path = self.bridge.widget_file("usage_app.py")
-        if os.path.isfile(path):
-            subprocess.Popen([pythonw(), path], cwd=os.path.dirname(path))
-        else:
-            self.alert("usage_app.py를 찾지 못했습니다.", force=True)
+        subprocess.Popen([pythonw(), os.path.join(CODE, "usage_app.py")], cwd=HERE)
 
     # ------------------------------------------------------------ 오늘의 브리핑 (디스크 · AI · 점검 · 알림)
     def disk_block(self, parent):
@@ -2104,7 +2077,7 @@ class Pet:
             self.usage_block(b.body, self.usage_rows).pack(anchor="w")
         else:
             self.text(b.body, "읽고 있습니다…", self.small, SUB).pack(anchor="w")
-        if not fresh and not redraw and os.path.isfile(self.bridge.widget_file("usage_app.py")):
+        if not fresh and not redraw:
             self.request_usage("brief")
 
         self.section("PC 점검")
@@ -2564,8 +2537,7 @@ class Pet:
         mins = int(self.cfg["usage_check_minutes"])
         if mins > 0 and now >= self.next_usage:
             self.next_usage = now + mins * 60
-            if os.path.isfile(self.bridge.widget_file("usage_app.py")):
-                self.request_usage("auto")
+            self.request_usage("auto")
         if self.cfg["self_update"] and now >= self.next_self:
             self.next_self = now + 6 * 3600
             self.check_self()
@@ -2720,18 +2692,6 @@ class Pet:
             else:
                 self.say("방해 금지를 풀었습니다.", 3)
 
-    def pick_widget_dir(self):
-        d = filedialog.askdirectory(title="usage_app.py가 있는 폴더를 골라 주세요",
-                                    initialdir=self.cfg["widget_dir"] or HERE)
-        if not d:
-            return
-        d = os.path.normpath(d)
-        if not os.path.isfile(os.path.join(d, "usage_app.py")):
-            self.alert("그 폴더에는 usage_app.py가 없습니다.", force=True)
-            return
-        self.cfg["widget_dir"] = d
-        save_config(self.cfg)
-        self.say("사용량 읽기 프로그램 위치를 기억했습니다.", 4)
 
     @staticmethod
     def startup_link():
