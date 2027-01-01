@@ -32,6 +32,7 @@ import envsync
 import helpers
 import selfupdate
 import update_ui
+import workcpu
 
 CODE = os.path.dirname(os.path.abspath(__file__))        # 프로그램 폴더
 HERE = os.path.dirname(CODE)                             # 비서 폴더(설정·기록이 있는 곳)
@@ -327,6 +328,8 @@ DEFAULTS = {
         "우마무스메 프리티 더비 한국 서버(카카오게임즈)의 새 육성마·새 서포트 카드 출시(가챠 픽업 시작)",
     ],
     "news_model": "",                 # 소식 모으기에 쓸 모델. 비우면 claude_model, 그것도 비면 기본 모델
+    "work_cpu": False,                # 작업 CPU 자동 조절: PC를 쓰는 동안 아스프릿 작업이 코어를 양보하게 하기
+    "work_cpu_folder": workcpu.FOLDER,  # 이 폴더가 명령줄에 있는 작업과 그 자식만 조절한다
     "shortcuts": None,                # 바로가기 [{name, path, keys}]. 처음 켤 때 자동으로 채운다
     "watch_folders": None,            # 크기를 지켜볼 폴더 [{name, path}]. 처음 켤 때 자동으로 채운다
 }
@@ -867,7 +870,7 @@ GIB = 1024 ** 3
 
 class Pet:
     TICK = 16   # ms. 1초에 60번쯤 움직인다
-    IDLE_PANELS = ("ask", "answer", "usage", "shortcuts", "reminders", "memos", "confirm")   # 저절로 닫는 창
+    IDLE_PANELS = ("ask", "answer", "usage", "shortcuts", "reminders", "memos", "confirm", "workcpu")   # 저절로 닫는 창
 
     def __init__(self):
         self.cfg = load_config()
@@ -1017,6 +1020,14 @@ class Pet:
                 flicker_log.start(selfupdate.log_path("깜빡임기록.txt"))
             except Exception:
                 pass
+
+        os.makedirs(selfupdate.LOGS, exist_ok=True)
+        self.cpu = workcpu.Governor(selfupdate.LOGS, user_idle, self.cfg["work_cpu_folder"] or workcpu.FOLDER)
+        self.work_view = None      # 작업 CPU 조절 창에서 계속 바뀌는 글
+        if self.cfg["work_cpu"]:
+            self.cpu.start()
+        else:
+            threading.Thread(target=self.cpu.recover, daemon=True).start()
 
         done = selfupdate.take_result()
         if done:
@@ -1436,6 +1447,7 @@ class Pet:
         m.add_command(label="메모 보기", command=self.show_memos)
         m.add_separator()
         m.add_command(label="AI 사용량 보기", command=self.show_usage)
+        m.add_command(label="작업 CPU 조절 (" + self.work_line() + ")…", command=self.show_work)
         m.add_command(label="PC 점검만 하기 (아무것도 지우지 않음)", command=lambda: self.start_maint(True))
         m.add_command(label="PC 정리·점검 실행…", command=self.ask_cleanup)
         m.add_command(label="업데이트 골라서 설치…", command=self.pick_updates)
@@ -1782,6 +1794,12 @@ class Pet:
             return True
         if t in ("알림", "알람", "타이머"):
             self.show_reminders()
+            return True
+        # 작업 CPU 조절
+        if not asking_about and "작업" in t and "관리자" not in t and any(k in t for k in ("cpu", "씨피유", "코어", "최대로", "최소로")):
+            if self.cpu.on and ("최대로" in t or "최소로" in t):
+                self.cpu.manual("max" if "최대로" in t else "min")
+            self.show_work()
             return True
         # 방해 금지
         if "방해금지" in t or "조용히" in t:
@@ -2363,6 +2381,74 @@ class Pet:
         helpers.save_json("알림.json", self.reminders)
         self.show_reminders()
 
+    # ------------------------------------------------------------ 작업 CPU 자동 조절
+    def work_line(self):
+        st = self.cpu.status
+        if not self.cpu.on:
+            return "꺼짐"
+        if not st:
+            return "켜는 중"
+        return f"{st['state']}, 코어 {st['cores']}개" if st["jobs"] else f"{st['state']}, 도는 작업 없음"
+
+    def work_texts(self):
+        """(큰 글, 작은 글)"""
+        st = self.cpu.status
+        if not self.cpu.on:
+            return "꺼져 있습니다.", "켜면 아스프릿 작업이 PC를 쓰시는 동안 양보하고, 자리를 비우시면 다시 빨리 돕니다."
+        if not st:
+            return "켜는 중입니다.", ""
+        cores = f"코어 {st['n']}개 가운데 {st['cores']}개"
+        big = f"{st['state']} · " + (f"작업이 {cores}까지 씁니다." if st["jobs"] else "도는 작업이 없습니다.")
+        small = (f"작업 프로그램 {st['jobs']}개 · " if st["jobs"] else f"작업이 뜨면 {cores}까지 씁니다.\n") + ("전체 CPU 재는 중" if st["total"] is None else f"전체 CPU {st['total']:.0%}")
+        if st["manual"]:
+            small += f"\n직접 {'최대' if st['manual'] == 'max' else '최소'}로 두셨습니다. {int(st['left'] // 60) + 1}분 뒤 자동으로 돌아갑니다."
+        if st["denied"]:
+            small += f"\n권한이 없어 조절하지 못하는 프로그램이 {st['denied']}개 있습니다."
+        return big, small
+
+    def show_work(self):
+        b, s = self.bubble, self.ui
+        b.clear()
+        self.panel = "workcpu"
+        self.header("작업 CPU 조절", "켜짐" if self.cpu.on else "꺼짐")
+        big, small = self.work_texts()
+        one = self.text(b.body, big, self.bold, wrap=320)
+        one.pack(anchor="w")
+        two = self.text(b.body, small, self.small, SUB, wrap=320)
+        two.pack(anchor="w", pady=(int(4 * s), 0))
+        hand = self.cpu.policy.manual if self.cpu.on else None
+        self.work_view = (one, two, hand)
+        if self.cpu.on:
+            self.button_row([("지금은 최대로", lambda: self.set_work("max"), hand == "max"),
+                             ("지금은 최소로", lambda: self.set_work("min"), hand == "min"),
+                             ("자동으로", lambda: self.set_work(None), hand is None)])
+        self.button_row([("끄기" if self.cpu.on else "켜기", self.toggle_work, not self.cpu.on), ("닫기", b.hide)], small=True)
+        b.show(True)
+
+    def set_work(self, which):
+        self.cpu.manual(which)
+        self.show_work()
+
+    def toggle_work(self):
+        if self.cpu.on:
+            self.cpu.stop()
+        else:
+            self.cpu.start()
+        self.cfg["work_cpu"] = self.cpu.on
+        save_config(self.cfg)
+        self.show_work()
+
+    def refresh_work(self):
+        """창이 떠 있는 동안 1초마다 지금 상태로 바꿔 적는다. 직접 정한 시간이 끝나면 버튼도 다시 그린다."""
+        if self.panel != "workcpu" or not self.bubble.wanted or not self.work_view or not self.work_view[0].winfo_exists():
+            return
+        if self.cpu.on and self.cpu.policy.manual != self.work_view[2]:
+            self.show_work()
+            return
+        for label, s in zip(self.work_view, self.work_texts()):
+            if label.cget("text") != s:
+                label.configure(text=s)
+
     # ------------------------------------------------------------ 메모
     def show_memos(self):
         b, s = self.bubble, self.ui
@@ -2504,6 +2590,7 @@ class Pet:
         """숨어 있을 때도 도는 일: 알림 시각 확인."""
         if self.reminders:
             self.fire_reminders()
+        self.refresh_work()
         # PC를 며칠씩 켜 두어도 하루 한 번은 브리핑을 보여 준다(아침 8시 뒤, 아무 창도 떠 있지 않을 때)
         now = dt.datetime.now()
         if now.hour >= 7 and now.minute % 10 == 0 and now.second == 0:
@@ -2519,6 +2606,8 @@ class Pet:
         if now - self.timers_at > 0.5:              # 전체화면으로 숨어 있던 시간은 세지 않는다
             self.ask_touch = now
         self.timers_at = now
+        if self.panel == "workcpu" and b.wanted and b.contains(*cursor_pos()):      # 상태를 보고 계신 동안에는 닫지 않는다
+            self.ask_touch = now
         # 비서를 눌러 연 창(질문창, 답, 사용량, 바로가기, 알림 목록, 메모, 정리 확인)은
         # 마지막으로 치거나 누른 뒤 idle초 동안 아무것도 안 하면 닫는다(써 둔 글이 있어도).
         # 스스로 띄운 알림·울린 타이머·점검 결과·브리핑, 생각 중이거나 점검 중일 때는 닫지 않는다.
@@ -2721,6 +2810,7 @@ class Pet:
 
     def quit(self):
         self.save_pos()
+        self.cpu.stop()                                 # 작업의 우선순위와 코어를 원래대로 돌려놓는다
         self.bridge.stop_children()
         _SURFACES.clear()
         self.fine_timer(False)

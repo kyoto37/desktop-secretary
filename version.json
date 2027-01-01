@@ -1,7 +1,7 @@
 {
- "version": "2026.12.28.2",
+ "version": "2027.01.01.1",
  "files": {
-  "README.md": "c879a1e3b6f67c86813769d6404ce44cab706aa17433b3d7c3dcb08f4e513257",
+  "README.md": "c7fa1beb4a964c517d6d756698bb29d7defdd33c0482e7ffc347df5edc9d431c",
   "비서 켜기.pyw": "8a96ca295f72221385cac7c1d698544f073dfd680c005f4a8fd7fde2dee90a94",
   "캐릭터 그림/cloak.npy": "627a83a34d8a96710b04850870fe7669d00757530014fc408965371fc0e32fd6",
   "캐릭터 그림/cloak_happy.npy": "e437725a9ca9f1a035cc22d07131f8bfe70f8dcd09f4901022ce78b2e2214470",
@@ -21,12 +21,13 @@
   "프로그램/envsync.py": "a1ff1cf3af09536c0990facf99c41e9d3bf53ff693d2b40a3457b97d449cbf63",
   "프로그램/flicker_log.py": "4a9e9217275f3cbb6bd4eb10f070f55db884b7ab9bc2b9edd0adedb8c661bc75",
   "프로그램/helpers.py": "91907d8973959d7d051f82c79185517d14aee735a325673edd07be1c9576b3a2",
-  "프로그램/pet.py": "36d3eb01982368dea7014ba2cf9aa7ad62a853f7ab3e5b3e06029832ea69ec7c",
+  "프로그램/pet.py": "39ad7f908b712a01ebd4ae81afb3009ca78619ebc9ecd6f33ae2d94bdc2a18b2",
   "프로그램/selfupdate.py": "fc18f9ea64228d1893324fe5ae686a478416802740605b89b90301efd5f35e91",
   "프로그램/skin_moa.py": "394a0ae0ebd4bb650df0ba71973e34b954e8b0b48aa2584060e8c825935fc0c8",
   "프로그램/skin_plain.py": "3317cda2b29898f8e8423eb9f879573676d43c62847579d5c1d7769ad7de249e",
   "프로그램/skin_puppet.py": "fdc460591aeb75dfce4e397281c247d7aaa9f4759f336346a82091600ef1ac0e",
   "프로그램/update_ui.py": "00f509c4c3c9c8b0de302cdef332fdd1af1428bebd8fcdeabdc77f567570675b",
-  "프로그램/usage_app.py": "9f19b0b2427a742f6d684986513b483cf182d306cf4e2427fd33ce25eec2e543"
+  "프로그램/usage_app.py": "9f19b0b2427a742f6d684986513b483cf182d306cf4e2427fd33ce25eec2e543",
+  "프로그램/workcpu.py": "8a13bbdca010c11b822551fd541e5ef5302c805193130e1e798ef3bdb1281419"
  }
 }
